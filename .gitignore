@@ -1,0 +1,13 @@
+﻿__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+temp_repos/
+cloned_repos/
+*.db
+chroma_data/
+.vscode/
+.idea/
+*.log
