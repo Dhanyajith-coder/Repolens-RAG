@@ -1,0 +1,10 @@
+GitPython
+httpx
+pydantic
+python-dotenv
+tree-sitter
+tree-sitter-python
+tree-sitter-javascript
+sentence-transformers
+chromadb
+networkx
