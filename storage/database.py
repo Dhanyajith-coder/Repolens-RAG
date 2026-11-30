@@ -18,7 +18,7 @@ def get_connection() -> sqlite3.Connection:
 
 
 def initialize_database() -> None:
-    """Create the jobs table and indexes if they do not already exist."""
+    """Create RepoLens tables and indexes if they do not already exist."""
     connection = get_connection()
     try:
         with connection:
@@ -40,6 +40,31 @@ def initialize_database() -> None:
                 """
                 CREATE INDEX IF NOT EXISTS idx_jobs_repository_commit_sha
                 ON jobs (repository, commit_sha);
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS commit_file_mappings (
+                    repository TEXT NOT NULL CHECK (length(trim(repository)) > 0),
+                    commit_sha TEXT NOT NULL
+                        CHECK (
+                            length(commit_sha) = 40
+                            AND commit_sha NOT GLOB '*[^0-9a-f]*'
+                        ),
+                    file_path TEXT NOT NULL CHECK (length(file_path) > 0),
+                    blob_sha TEXT NOT NULL
+                        CHECK (
+                            length(blob_sha) = 40
+                            AND blob_sha NOT GLOB '*[^0-9a-f]*'
+                        ),
+                    PRIMARY KEY (repository, commit_sha, file_path)
+                );
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_commit_file_mappings_repository_blob
+                ON commit_file_mappings (repository, blob_sha);
                 """
             )
     finally:
