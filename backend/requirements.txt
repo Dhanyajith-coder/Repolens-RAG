@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+langchain-core
+langchain-ollama
+langchain-chroma
+langchain-huggingface
+chromadb
+sentence-transformers
+networkx
+pydantic-settings
+sse-starlette
+pytest
+httpx

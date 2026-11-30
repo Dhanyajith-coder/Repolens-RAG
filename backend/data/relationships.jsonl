@@ -1,0 +1,10 @@
+{"relationship_id":"rel_001","repo_id":"repo_123","commit_sha":"abc123","source_symbol_id":"symbol_001","target_symbol_id":"symbol_002","relationship_type":"calls","confidence":"resolved"}
+{"relationship_id":"rel_002","repo_id":"repo_123","commit_sha":"abc123","source_symbol_id":"symbol_001","target_symbol_id":"symbol_005","relationship_type":"calls","confidence":"resolved"}
+{"relationship_id":"rel_003","repo_id":"repo_123","commit_sha":"abc123","source_symbol_id":"symbol_002","target_symbol_id":"symbol_003","relationship_type":"calls","confidence":"resolved"}
+{"relationship_id":"rel_004","repo_id":"repo_123","commit_sha":"abc123","source_symbol_id":"symbol_002","target_symbol_id":"symbol_004","relationship_type":"calls","confidence":"resolved"}
+{"relationship_id":"rel_005","repo_id":"repo_123","commit_sha":"abc123","source_symbol_id":"symbol_005","target_symbol_id":"symbol_003","relationship_type":"calls","confidence":"resolved"}
+{"relationship_id":"rel_006","repo_id":"repo_123","commit_sha":"abc123","source_symbol_id":"symbol_006","target_symbol_id":"symbol_007","relationship_type":"contains","confidence":"resolved"}
+{"relationship_id":"rel_007","repo_id":"repo_456","commit_sha":"def456","source_symbol_id":"symbol_008","target_symbol_id":"symbol_012","relationship_type":"calls","confidence":"resolved"}
+{"relationship_id":"rel_008","repo_id":"repo_456","commit_sha":"def456","source_symbol_id":"symbol_008","target_symbol_id":"symbol_009","relationship_type":"calls","confidence":"resolved"}
+{"relationship_id":"rel_009","repo_id":"repo_456","commit_sha":"def456","source_symbol_id":"symbol_009","target_symbol_id":"symbol_011","relationship_type":"references","confidence":"resolved"}
+{"relationship_id":"rel_010","repo_id":"repo_456","commit_sha":"def456","source_symbol_id":"symbol_011","target_symbol_id":"symbol_010","relationship_type":"inherits","confidence":"resolved"}

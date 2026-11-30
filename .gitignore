@@ -1,13 +1,36 @@
-﻿__pycache__/
-*.py[cod]
-.venv/
+
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
+
+# Python virtual environments
+.venv/
+venv/
+
+# Python cache and test files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Repository clones and temporary files
 temp_repos/
 cloned_repos/
-*.db
+
+# ChromaDB storage
 chroma_data/
+backend/chroma_db/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log
+
+# IDE and OS files
 .vscode/
 .idea/
-*.log
+.DS_Store
+Thumbs.db
