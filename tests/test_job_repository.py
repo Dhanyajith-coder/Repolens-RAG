@@ -13,8 +13,10 @@ from storage.job_repository import (
     JobNotFoundError,
     VALID_JOB_STATUSES,
     create_job,
+    get_active_job,
     get_job,
     get_jobs_by_repository,
+    set_job_commit_sha,
     update_job_status,
 )
 
@@ -67,6 +69,73 @@ class TestJobRepository(unittest.TestCase):
 
         self.assertIsNone(get_job("00000000-0000-0000-0000-000000000000"))
         self.assertIsNone(get_job(""))
+
+    def test_get_active_job_matches_queued_and_running_jobs(self) -> None:
+        repository = "https://github.com/octocat/Hello-World"
+        queued = create_job(repository, "main")
+        queued = set_job_commit_sha(queued["job_id"], "abc123")  # type: ignore[arg-type]
+
+        self.assertEqual(get_active_job(repository, "abc123"), queued)
+
+        running = update_job_status(queued["job_id"], "running")  # type: ignore[arg-type]
+        self.assertEqual(get_active_job(repository, "abc123"), running)
+
+    def test_get_active_job_filters_by_repository_and_commit_sha(self) -> None:
+        repository = "https://github.com/octocat/Hello-World"
+        other_repository = "https://github.com/octocat/Spoon-Knife"
+        matching = create_job(repository, "main")
+        matching = set_job_commit_sha(matching["job_id"], "abc123")  # type: ignore[arg-type]
+
+        other_repo = create_job(other_repository, "main")
+        set_job_commit_sha(other_repo["job_id"], "abc123")  # type: ignore[arg-type]
+        other_commit = create_job(repository, "main")
+        other_commit = set_job_commit_sha(other_commit["job_id"], "def456")  # type: ignore[arg-type]
+
+        self.assertEqual(get_active_job(repository, "abc123"), matching)
+        self.assertEqual(get_active_job(repository, "def456"), other_commit)
+        self.assertIsNone(get_active_job(other_repository, "def456"))
+        self.assertIsNone(get_active_job(repository, "missing-sha"))
+
+    def test_get_active_job_returns_most_recently_updated_match(self) -> None:
+        repository = "https://github.com/octocat/Hello-World"
+        first = create_job(repository, "main")
+        set_job_commit_sha(first["job_id"], "abc123")  # type: ignore[arg-type]
+        second = create_job(repository, "main")
+        set_job_commit_sha(second["job_id"], "abc123")  # type: ignore[arg-type]
+        time.sleep(0.002)
+        first = update_job_status(first["job_id"], "running")  # type: ignore[arg-type]
+
+        self.assertEqual(get_active_job(repository, "abc123"), first)
+
+    def test_get_active_job_excludes_completed_and_failed_jobs(self) -> None:
+        repository = "https://github.com/octocat/Hello-World"
+        completed = create_job(repository, "main")
+        set_job_commit_sha(completed["job_id"], "completed-sha")  # type: ignore[arg-type]
+        update_job_status(completed["job_id"], "completed")  # type: ignore[arg-type]
+
+        failed = create_job(repository, "main")
+        set_job_commit_sha(failed["job_id"], "failed-sha")  # type: ignore[arg-type]
+        update_job_status(failed["job_id"], "failed")  # type: ignore[arg-type]
+
+        self.assertIsNone(get_active_job(repository, "completed-sha"))
+        self.assertIsNone(get_active_job(repository, "failed-sha"))
+        self.assertIsNone(get_active_job(repository, "missing-sha"))
+
+    def test_set_job_commit_sha_updates_correct_job_and_timestamp(self) -> None:
+        first = create_job("https://github.com/octocat/Hello-World", "main")
+        second = create_job("https://github.com/octocat/Spoon-Knife", "main")
+        time.sleep(0.002)
+
+        updated = set_job_commit_sha(first["job_id"], "abc123")  # type: ignore[arg-type]
+
+        self.assertEqual(updated["commit_sha"], "abc123")
+        self.assertGreater(updated["updated_at"], first["updated_at"])  # type: ignore[operator]
+        self.assertEqual(get_job(first["job_id"]), updated)  # type: ignore[arg-type]
+        self.assertEqual(get_job(second["job_id"]), second)  # type: ignore[arg-type]
+
+    def test_set_job_commit_sha_raises_for_missing_job(self) -> None:
+        with self.assertRaises(JobNotFoundError):
+            set_job_commit_sha("00000000-0000-0000-0000-000000000000", "abc123")
 
     def test_update_job_status_updates_status_timestamp_and_error_message(self) -> None:
         created = create_job("https://github.com/octocat/Hello-World", "main")
