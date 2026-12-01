@@ -5,6 +5,8 @@ python-dotenv
 tree-sitter
 tree-sitter-python
 tree-sitter-javascript
+tree-sitter-java
+tree-sitter-typescript
 sentence-transformers
 chromadb
 networkx
