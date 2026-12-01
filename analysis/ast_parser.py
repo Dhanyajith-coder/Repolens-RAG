@@ -98,15 +98,19 @@ def _structure_kind(node: Node, language: str) -> str | None:
     if language == "java":
         if node.type == "class_declaration":
             return "class"
+        if node.type == "interface_declaration":
+            return "interface"
         if node.type == "method_declaration":
             return "method"
         if node.type == "import_declaration":
             return "import"
         return None
 
+    if node.type == "interface_declaration":
+        return "interface"
     if node.type in {"class_declaration", "class_expression"}:
         return "class"
-    if node.type == "method_definition":
+    if node.type in {"method_definition", "method_signature"}:
         return "method"
     if node.type in {
         "function_declaration",

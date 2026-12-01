@@ -58,6 +58,32 @@ class TestASTParser(unittest.TestCase):
             ],
         )
 
+    def test_extracts_java_and_typescript_interfaces(self) -> None:
+        java_source = (
+            "public interface Reader {\n"
+            "    String read();\n"
+            "}\n"
+        )
+        typescript_source = (
+            "export interface Api {\n"
+            "    get(): string;\n"
+            "}\n"
+        )
+
+        java_result = parse_source("src/Reader.java", java_source)
+        typescript_result = parse_source("src/api.ts", typescript_source)
+
+        self.assertFalse(java_result.has_syntax_errors)
+        self.assertEqual(
+            [(node.kind, node.symbol_name) for node in java_result.nodes],
+            [("interface", "Reader"), ("method", "read")],
+        )
+        self.assertFalse(typescript_result.has_syntax_errors)
+        self.assertEqual(
+            [(node.kind, node.symbol_name) for node in typescript_result.nodes],
+            [("interface", "Api"), ("method", "get")],
+        )
+
     def test_extracts_javascript_and_typescript_declarations(self) -> None:
         javascript = (
             "import util from 'utils';\n"
