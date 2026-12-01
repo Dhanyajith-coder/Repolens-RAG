@@ -125,6 +125,7 @@ class FileFilterResult:
 
     included: list[GitTreeEntry]
     excluded: list[ExcludedFile]
+    max_file_size_bytes: int = DEFAULT_MAX_FILE_SIZE_BYTES
 
 
 def _exclusion_reason(
@@ -220,4 +221,8 @@ def filter_files(
         else:
             excluded.append(ExcludedFile(entry=entry, reason=reason))
 
-    return FileFilterResult(included=included, excluded=excluded)
+    return FileFilterResult(
+        included=included,
+        excluded=excluded,
+        max_file_size_bytes=max_file_size_bytes,
+    )
