@@ -124,6 +124,58 @@ class TestASTParser(unittest.TestCase):
             ],
         )
 
+    def test_exposes_relationship_syntax_without_changing_structure_nodes(self) -> None:
+        source = (
+            "from target import worker as alias\n"
+            "class Child(Base):\n"
+            "    def run(self):\n"
+            "        alias()\n"
+            "        return helper\n"
+        )
+
+        result = parse_source("src/consumer.py", source)
+
+        self.assertEqual(
+            [(node.kind, node.symbol_name) for node in result.nodes],
+            [
+                ("import", "target"),
+                ("class", "Child"),
+                ("method", "run"),
+            ],
+        )
+        import_syntax = next(
+            item for item in result.relationship_syntax if item.kind == "import"
+        )
+        self.assertEqual(import_syntax.target_name, "target")
+        self.assertEqual(import_syntax.imported_name, "worker")
+        self.assertEqual(import_syntax.alias, "alias")
+        self.assertTrue(
+            any(
+                item.kind == "inherits" and item.target_name == "Base"
+                for item in result.relationship_syntax
+            )
+        )
+        self.assertTrue(
+            any(
+                item.kind == "call" and item.target_name == "alias"
+                for item in result.relationship_syntax
+            )
+        )
+        self.assertTrue(
+            any(
+                item.kind == "reference" and item.target_name == "helper"
+                for item in result.relationship_syntax
+            )
+        )
+        self.assertEqual(
+            [
+                item.target_name
+                for item in result.relationship_syntax
+                if item.kind == "reference"
+            ],
+            ["helper"],
+        )
+
     def test_preserves_one_based_lines_and_utf8_byte_offsets(self) -> None:
         source = "# café\nclass Café:\n    def run(self):\n        pass\n"
 
