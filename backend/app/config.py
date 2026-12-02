@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     # Data & storage paths
     data_dir: Path = BACKEND_DIR / "data"
     chroma_persist_dir: Path = BACKEND_DIR / "chroma_db"
-    sqlite_db_path: Optional[Path] = None
+    sqlite_db_path: Optional[Path] = BACKEND_DIR / "conversations.db"
 
     # Retrieval & RAG settings
     embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"

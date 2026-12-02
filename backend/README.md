@@ -192,6 +192,51 @@ Important API routes include:
 - `GET /api/llm/status`
 - Repository graph and symbol dependency endpoints
 
+### Chat conversations
+
+`conversation_id` is optional on both chat routes. When omitted, the API creates
+an ID and returns it in the response (or the SSE `metadata` and `done` events).
+Pass that ID on later requests to continue the same conversation. History is
+persisted in `backend/conversations.db` and scoped by both repository and
+conversation ID; the latest 20 messages are retained. Follow-up queries are
+condensed with the stored history before retrieval. The original question
+remains in the response. A caller-supplied `history` can seed a new conversation.
+
+Normal chat:
+
+```powershell
+$body = @{
+  repo_id = "repo_123"
+  query = "Where is authentication implemented?"
+} | ConvertTo-Json
+$first = Invoke-RestMethod -Method Post `
+  -Uri "http://127.0.0.1:8000/api/chat" `
+  -ContentType "application/json" -Body $body
+
+$followUp = @{
+  repo_id = "repo_123"
+  conversation_id = $first.conversation_id
+  query = "Where is it called?"
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post `
+  -Uri "http://127.0.0.1:8000/api/chat" `
+  -ContentType "application/json" -Body $followUp
+```
+
+Streaming chat uses the same request fields and returns Server-Sent Events:
+
+```powershell
+$streamBody = @{
+  repo_id = "repo_123"
+  query = "Where is authentication implemented?"
+} | ConvertTo-Json -Compress
+curl.exe -N -X POST "http://127.0.0.1:8000/api/chat/stream" `
+  -H "Content-Type: application/json" -d $streamBody
+```
+
+The stream emits `metadata`, `token`, and `done` events on success, or an `error`
+event on failure. Incomplete answers are not added to conversation history.
+
 ## 10. Main Backend Components
 
 - `data_loader.py` – Loads repository data from JSONL files.
@@ -216,11 +261,7 @@ Run the following command from the `backend` directory:
 python -m pytest -q
 ```
 
-Latest verified test result:
-
-- 38 passed
-- 0 failed
-- 18 third-party dependency deprecation warnings
+Test totals vary by revision; run the command above for the current result.
 
 ## 12. Docker Setup
 
