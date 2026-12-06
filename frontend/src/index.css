@@ -1,0 +1,328 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+@theme {
+  --font-serif: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+@layer base {
+  :root {
+    --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", monospace;
+
+    /* Liquid Chrome & Silver Ripple Palette */
+    --bg-canvas: #dce5f0;
+    --bg-ice: #e8eff7;
+    --surface-frosted: rgba(255, 255, 255, 0.72);
+    --surface-frosted-strong: rgba(255, 255, 255, 0.88);
+    --ink-primary: #0f172a;
+    --ink-secondary: #334155;
+    --ink-muted: #64748b;
+    --accent-obsidian: #0b0f17;
+    --accent-steel: #2563eb;
+    --accent-alert: #dc2626;
+    --border-frosted: rgba(255, 255, 255, 0.85);
+    --border-hairline: rgba(15, 23, 42, 0.12);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    overflow-x: hidden;
+    background-color: #dce5f0;
+    color: #0f172a;
+  }
+
+  body {
+    overflow-x: hidden;
+    font-family: var(--font-sans);
+    font-weight: 400;
+    background-color: #dce5f0;
+    color: var(--ink-primary);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-sans);
+    color: var(--ink-primary);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.font-display,
+.font-editorial {
+  font-family: var(--font-sans);
+  font-weight: 300;
+  letter-spacing: 0.24em;
+}
+
+/* Floating Frosted Silver Panes */
+.sidebar-teal-card {
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.76) 0%, rgba(241, 245, 251, 0.64) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: 20px;
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 18px 42px -20px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition:
+    background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar-teal-card:hover {
+  border-color: rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 22px 48px -18px rgba(15, 23, 42, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.spatial-card {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: 18px;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 16px 38px -18px rgba(15, 23, 42, 0.12);
+  transition:
+    background-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.spatial-viewport-shell {
+  background: linear-gradient(170deg, rgba(255, 255, 255, 0.72) 0%, rgba(241, 246, 252, 0.58) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: 24px;
+  backdrop-filter: blur(20px);
+  box-shadow:
+    0 24px 60px -24px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.frosted-pill-bar {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 12px 36px -14px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.spatial-nav-tab {
+  transition:
+    color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hud-pill-btn {
+  background-color: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  border-radius: 9999px;
+  color: #0f172a;
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.12);
+  transition:
+    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hud-pill-btn:hover {
+  background-color: #ffffff;
+  border-color: rgba(15, 23, 42, 0.28);
+  color: #0b0f17;
+}
+
+.metallic-cta {
+  background-color: #0b0f17;
+  color: #ffffff;
+  border: 1px solid #0b0f17;
+  border-radius: 9999px;
+  box-shadow: 0 8px 20px -8px rgba(11, 15, 23, 0.45);
+  transition:
+    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.metallic-cta:hover {
+  background-color: #1e293b;
+  border-color: #1e293b;
+  box-shadow: 0 10px 24px -8px rgba(11, 15, 23, 0.55);
+}
+
+.spatial-stage {
+  background-color: transparent;
+}
+
+/* Frosted Liquid-Silver Topology Nodes */
+.frosted-graph-node {
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  border-radius: 14px;
+  color: #0f172a;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.18);
+  transition:
+    background-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.frosted-graph-node:hover {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.32);
+  box-shadow: 0 14px 30px -12px rgba(15, 23, 42, 0.22);
+}
+
+.frosted-graph-node-active {
+  background: #ffffff;
+  border: 1.5px solid #0b0f17;
+  color: #0f172a;
+  box-shadow: 0 16px 34px -10px rgba(15, 23, 42, 0.26);
+}
+
+/* Subtle Silver & Scroll Pulse Keyframes */
+@keyframes bioLinePulse {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes bioRingPulse {
+  0%, 100% {
+    transform: scale(0.97);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.03);
+    opacity: 0.85;
+  }
+}
+
+@keyframes scrollCueFloat {
+  0%, 100% {
+    transform: translateY(0px);
+    opacity: 0.75;
+  }
+  50% {
+    transform: translateY(5px);
+    opacity: 1;
+  }
+}
+
+@keyframes bioCrimsonStrokePulse {
+  0%, 100% {
+    stroke-opacity: 0.68;
+  }
+  50% {
+    stroke-opacity: 1;
+  }
+}
+
+.bio-pulse-line {
+  animation: bioLinePulse 3.2s ease-in-out infinite;
+}
+
+.bio-ring-pulse {
+  transform-origin: center;
+  animation: bioRingPulse 4.6s ease-in-out infinite;
+}
+
+.scroll-cue-float {
+  animation: scrollCueFloat 2.8s ease-in-out infinite;
+}
+
+.bio-edge-pulse {
+  animation: bioCrimsonStrokePulse 2.6s ease-in-out infinite;
+}
+
+/* Scrollbar styling for cool silver workspace */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #dce5f0;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.4);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* React Flow Frosted Silver Canvas Overrides */
+.react-flow__pane {
+  background-color: transparent;
+}
+
+.react-flow__controls {
+  background: rgba(255, 255, 255, 0.85) !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.14) !important;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: transparent !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.1) !important;
+  fill: #0f172a !important;
+  color: #0f172a !important;
+}
+
+.react-flow__controls-button:hover {
+  background: rgba(15, 23, 42, 0.06) !important;
+  fill: #0b0f17 !important;
+}
+
+.react-flow__minimap {
+  background: rgba(255, 255, 255, 0.86) !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  border-radius: 14px !important;
+  overflow: hidden;
+  margin: 16px !important;
+  box-shadow: 0 10px 26px -12px rgba(15, 23, 42, 0.16) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
