@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
@@ -13,9 +13,12 @@ import {
   X,
 } from 'lucide-react';
 import { RepositoryInfo } from '../../types/repolens';
+import { BackendRepositoryFile, RepoLensApiService } from '../../services/api';
+import { CodeViewerDrawer } from '../CodeViewerDrawer';
 
 interface RepositoryAnalysisViewProps {
   activeRepo: RepositoryInfo;
+  apiBaseUrl: string;
   isAnalyzing?: boolean;
   analysisSummaryNote?: string;
   onOpenTargetModal?: () => void;
@@ -177,7 +180,7 @@ const ANALYSIS_MODULE_ROWS: AnalysisModuleRow[] = [
     fanOut: 3,
     risk: 'Medium',
     summary:
-      'FastAPI router exposing /analyze, /graph, and /assistant/query with JWT bearer dependency guards.',
+      'Demo API module; shared backend integration uses /health, /api/repos, /api/chat, and repository graph/file routes.',
     graphNodeId: 'file-routes',
     symbols: [
       {
@@ -361,6 +364,7 @@ function getRiskBadgeStyle(risk: RiskLevel) {
 
 export const RepositoryAnalysisView: React.FC<RepositoryAnalysisViewProps> = ({
   activeRepo,
+  apiBaseUrl,
   isAnalyzing = false,
   onOpenTargetModal,
   onInspectNodeInGraph,
@@ -370,9 +374,46 @@ export const RepositoryAnalysisView: React.FC<RepositoryAnalysisViewProps> = ({
   const [categoryTag, setCategoryTag] = useState<ModuleCategoryTag>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRowId, setSelectedRowId] = useState<string>('mod-dep-builder');
+  const [repositoryFiles, setRepositoryFiles] = useState<BackendRepositoryFile[]>([]);
+  const [isLoadingFiles, setIsLoadingFiles] = useState(false);
+  const [fileListError, setFileListError] = useState<string | null>(null);
+  const [selectedFileCitation, setSelectedFileCitation] = useState<{
+    chunk_id: string;
+    file_path: string;
+    line_range: [number, number];
+    status: 'unverified';
+  } | null>(null);
+
+  useEffect(() => {
+    let isCurrent = true;
+    setIsLoadingFiles(true);
+    setFileListError(null);
+    setSelectedFileCitation(null);
+    RepoLensApiService.fetchRepositoryFiles(activeRepo.id, apiBaseUrl)
+      .then((files) => {
+        if (isCurrent) setRepositoryFiles(files);
+      })
+      .catch((error: unknown) => {
+        if (!isCurrent) return;
+        setRepositoryFiles([]);
+        setFileListError(error instanceof Error ? error.message : 'File listing failed.');
+      })
+      .finally(() => {
+        if (isCurrent) setIsLoadingFiles(false);
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [activeRepo.id, apiBaseUrl]);
 
   const astCoveragePct =
-    activeRepo.healthScore >= 90 ? 98.6 : activeRepo.healthScore >= 85 ? 96.4 : 92.8;
+    activeRepo.healthScore === null
+      ? null
+      : activeRepo.healthScore >= 90
+        ? 98.6
+        : activeRepo.healthScore >= 85
+          ? 96.4
+          : 92.8;
   const hasCycle = activeRepo.status === 'Warning' || activeRepo.name === 'neural-gateway';
 
   const activeModuleRows = useMemo(() => {
@@ -467,6 +508,62 @@ export const RepositoryAnalysisView: React.FC<RepositoryAnalysisViewProps> = ({
         </button>
       </header>
 
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+        Analysis metrics and dependency-risk summaries are demo-only; the shared backend does
+        not implement repository analysis. The indexed file list below is live backend data.
+      </div>
+
+      <section
+        aria-label="Backend indexed repository files"
+        className="rounded-2xl bg-white/80 border border-white/95 shadow-sm p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="font-sans font-medium uppercase text-sm tracking-[0.14em]">
+              Indexed Files
+            </h2>
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              Live data from GET /api/repos/{activeRepo.id}/files
+            </p>
+          </div>
+          <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[10px] font-mono uppercase text-emerald-800">
+            Backend
+          </span>
+        </div>
+        {isLoadingFiles ? (
+          <p className="text-xs text-[#64748B]">Loading indexed files…</p>
+        ) : fileListError ? (
+          <p role="status" className="text-xs text-amber-800">{fileListError}</p>
+        ) : repositoryFiles.length === 0 ? (
+          <p className="text-xs text-[#64748B]">No indexed files were returned for this repository.</p>
+        ) : (
+          <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+            {repositoryFiles.map((file) => (
+              <button
+                key={file.file_path}
+                type="button"
+                onClick={() =>
+                  setSelectedFileCitation({
+                    chunk_id: file.file_path,
+                    file_path: file.file_path,
+                    line_range: [1, 1],
+                    status: 'unverified',
+                  })
+                }
+                className="w-full flex items-center justify-between gap-4 py-2.5 text-left hover:bg-slate-50"
+              >
+                <span className="min-w-0 truncate font-mono text-xs text-[#0F172A]">
+                  {file.file_path}
+                </span>
+                <span className="shrink-0 text-[10px] font-mono text-[#64748B]">
+                  {file.chunk_count} chunks · {file.symbols.length} symbols
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* 3 Spacious Frosted Metric Panes */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
         <article className="relative rounded-2xl bg-white/65 backdrop-blur-md border border-white/75 shadow-[0_16px_40px_-18px_rgba(15,23,42,0.12)] p-8 sm:p-9 flex flex-col justify-between gap-8">
@@ -474,15 +571,15 @@ export const RepositoryAnalysisView: React.FC<RepositoryAnalysisViewProps> = ({
             Health Score
           </div>
           <div className="font-sans font-light text-5xl sm:text-6xl text-[#0F172A] tabular-nums leading-none">
-            {activeRepo.healthScore}
-            <span className="text-2xl text-[#64748B] font-mono font-normal">/100</span>
+            {activeRepo.healthScore ?? '—'}
+            {activeRepo.healthScore !== null && (
+              <span className="text-2xl text-[#64748B] font-mono font-normal">/100</span>
+            )}
           </div>
           <p className="text-xs text-[#334155] leading-relaxed pt-4 border-t border-slate-900/5">
-            {astCoveragePct}% AST indexed across{' '}
-            {activeRepo.languages
-              .slice(0, 2)
-              .map((l) => l.name)
-              .join(' & ')}
+            {astCoveragePct === null
+              ? 'Health and AST coverage metrics are not provided by the backend.'
+              : `${astCoveragePct}% demo AST coverage`}
           </p>
         </article>
 
@@ -794,6 +891,13 @@ export const RepositoryAnalysisView: React.FC<RepositoryAnalysisViewProps> = ({
           )}
         </AnimatePresence>
       </div>
+      <CodeViewerDrawer
+        citation={selectedFileCitation}
+        repoId={activeRepo.id}
+        apiBaseUrl={apiBaseUrl}
+        commitSha={commitSha}
+        onClose={() => setSelectedFileCitation(null)}
+      />
     </section>
   );
 };

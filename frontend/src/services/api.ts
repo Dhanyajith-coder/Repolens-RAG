@@ -1,9 +1,6 @@
 import {
-  HistoryEntry,
-  PipelineErrorState,
   PipelineStage,
-  RagCitation,
-  RefTargetType,
+  PipelineErrorState,
   RepositoryInfo,
   StructuredCitation,
 } from '../types/repolens';
@@ -17,19 +14,22 @@ export interface BackendHealthResponse {
   connected: boolean;
   status: 'online' | 'offline';
   message: string;
-  services?: {
-    fastapi: boolean;
-    sqlite: boolean;
-    chromadb: boolean;
-    treesitter: boolean;
+  environment?: string;
+  ollama?: {
+    reachable: boolean;
+    model: string;
+    model_ready: boolean;
   };
 }
 
-export interface AnalyzeRepoRequest {
-  github_url: string;
-  ref_type: RefTargetType;
-  ref_value: string;
-  access_token?: string;
+export interface BackendRepository {
+  repo_id: string;
+  commit_sha: string;
+  chunk_count: number;
+  symbol_count: number;
+  relationship_count: number;
+  file_count: number;
+  files: string[];
 }
 
 export interface AnalyzeRepoResponse {
@@ -38,33 +38,118 @@ export interface AnalyzeRepoResponse {
   stages: PipelineStage[];
 }
 
+export interface BackendRepositoryFile {
+  file_path: string;
+  chunk_count: number;
+  symbols: {
+    symbol_id: string;
+    symbol_name: string;
+    symbol_type: string;
+    start_line: number;
+    end_line: number;
+  }[];
+}
+
+export interface BackendFileContent {
+  repo_id: string;
+  file_path: string;
+  total_lines: number;
+  content: string;
+}
+
+export interface BackendGraphResponse {
+  repo_id: string;
+  nodes: {
+    id: string;
+    type?: string;
+    position: { x: number; y: number };
+    data: {
+      label?: string;
+      symbol_name?: string;
+      symbol_type?: string;
+      file_path?: string;
+      start_line?: number;
+      end_line?: number;
+      qualified_name?: string;
+      in_degree?: number;
+      out_degree?: number;
+    };
+  }[];
+  edges: {
+    id: string;
+    source: string;
+    target: string;
+    label?: string;
+    data?: {
+      relationship_type?: string;
+      confidence?: string;
+    };
+  }[];
+}
+
 export interface RagQueryRequest {
   repo_id: string;
-  question: string;
-  hybrid_alpha: number;
-  graph_hop_depth: number;
-  focus_node_id?: string;
+  query: string;
+  conversation_id?: string;
+  history?: { role: string; content: string }[];
+  top_k?: number;
+  token_budget?: number;
+  use_graph?: boolean;
+}
+
+export interface BackendChatCitation {
+  citation_id?: string;
+  chunk_id?: string;
+  file_path: string;
+  symbol_name?: string;
+  start_line?: number;
+  end_line?: number;
+  excerpt?: string;
 }
 
 export interface RagQueryResponse {
   answer: string;
-  citations: RagCitation[];
-  structured_citations?: StructuredCitation[];
-  referenced_symbols: string[];
-  related_node_ids: string[];
+  citations: StructuredCitation[];
+  conversation_id?: string;
 }
 
 const DEFAULT_API_BASE =
   (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL ||
   'http://localhost:8000';
 
-function buildApiUrl(baseUrl: string, endpointPath: string): string {
-  const cleanBase = baseUrl.trim().replace(/\/$/, '');
+export function buildApiUrl(baseUrl: string, endpointPath: string): string {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, '').replace(/\/api\/v1$/i, '');
   const cleanPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
-  if (cleanBase.endsWith('/api/v1')) {
-    return `${cleanBase}${cleanPath}`;
-  }
-  return `${cleanBase}/api/v1${cleanPath}`;
+  return `${cleanBase}${cleanPath}`;
+}
+
+export function normalizeChatResponse(payload: {
+  answer: string;
+  citations?: BackendChatCitation[];
+  validation?: {
+    valid?: boolean;
+    referenced?: string[];
+  };
+  conversation_id?: string;
+}): RagQueryResponse {
+  const referencedIds = new Set(payload.validation?.referenced || []);
+
+  return {
+    answer: payload.answer,
+    conversation_id: payload.conversation_id,
+    citations: (payload.citations || []).map((citation) => {
+      const citationId = citation.citation_id || '';
+      return {
+        chunk_id: citation.chunk_id || citationId,
+        file_path: citation.file_path,
+        line_range: [citation.start_line || 1, citation.end_line || citation.start_line || 1],
+        status: payload.validation?.valid === true && referencedIds.has(citationId)
+          ? 'valid'
+          : 'unverified',
+        symbol: citation.symbol_name || undefined,
+      };
+    }),
+  };
 }
 
 const BLOCKED_HOST_PATTERNS = [
@@ -208,79 +293,86 @@ export const RepoLensApiService = {
 
   async checkBackendHealth(baseUrl = DEFAULT_API_BASE): Promise<BackendHealthResponse> {
     try {
-      const data = await requestWithTimeout<BackendHealthResponse>(
+      const data = await requestWithTimeout<{
+        status: string;
+        environment?: string;
+        ollama?: { reachable: boolean; model: string; model_ready: boolean };
+      }>(
         buildApiUrl(baseUrl, '/health'),
         { method: 'GET' },
         2800
       );
+      const ollamaMessage = data.ollama
+        ? ` Ollama ${data.ollama.reachable ? 'reachable' : 'unavailable'}; model ${data.ollama.model || 'unknown'} is ${data.ollama.model_ready ? 'ready' : 'not ready'}.`
+        : '';
       return {
-        connected: true,
-        status: 'online',
-        message: data.message || 'FastAPI backend reachable.',
-        services: data.services,
+        connected: data.status === 'healthy',
+        status: data.status === 'healthy' ? 'online' : 'offline',
+        message: `Backend status: ${data.status}.${data.environment ? ` Environment: ${data.environment}.` : ''}${ollamaMessage}`,
+        environment: data.environment,
+        ollama: data.ollama,
       };
     } catch {
       return {
         connected: false,
         status: 'offline',
         message:
-          'FastAPI backend is not connected in this frontend-only preview. Showing clearly labelled DEMO intelligence data.',
+          'Backend health check failed. Verify the base URL and that the API is reachable.',
       };
     }
   },
 
-  async submitRepositoryAnalysis(
-    payload: AnalyzeRepoRequest,
-    baseUrl = DEFAULT_API_BASE
-  ): Promise<{ ok: boolean; data?: AnalyzeRepoResponse; error?: string; errorCode?: PipelineErrorState['code'] }> {
-    try {
-      const data = await requestWithTimeout<AnalyzeRepoResponse>(
-        buildApiUrl(baseUrl, '/repositories/analyze'),
-        {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        }
-      );
-      return { ok: true, data };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('401') || msg.includes('403')) {
-        return { ok: false, errorCode: 'private_repo', error: msg };
-      }
-      if (msg.includes('413')) {
-        return { ok: false, errorCode: 'repo_too_large', error: msg };
-      }
-      return {
-        ok: false,
-        error:
-          'Backend ingestion requires the Python FastAPI + GitPython + Tree-sitter worker. Your target configuration has been validated for preview.',
-      };
-    }
+  async listRepositories(baseUrl = DEFAULT_API_BASE): Promise<BackendRepository[]> {
+    const data = await requestWithTimeout<{ repositories: BackendRepository[] }>(
+      buildApiUrl(baseUrl, '/api/repos'),
+      { method: 'GET' }
+    );
+    return data.repositories;
   },
 
-  async uploadLocalArchive(
-    file: File,
+  async fetchRepositoryFiles(
+    repoId: string,
     baseUrl = DEFAULT_API_BASE
-  ): Promise<{ ok: boolean; error?: string }> {
-    try {
-      const formData = new FormData();
-      formData.append('archive', file);
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 4500);
-      const res = await fetch(buildApiUrl(baseUrl, '/repositories/upload-zip'), {
-        method: 'POST',
-        body: formData,
-        signal: controller.signal,
-      });
-      window.clearTimeout(timer);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return { ok: true };
-    } catch {
-      return {
-        ok: false,
-        error: `Archive "${file.name}" (${(file.size / 1024).toFixed(1)} KB) verified locally. Upload processing awaits FastAPI backend connection.`,
-      };
-    }
+  ): Promise<BackendRepositoryFile[]> {
+    const data = await requestWithTimeout<{ files: BackendRepositoryFile[] }>(
+      buildApiUrl(baseUrl, `/api/repos/${encodeURIComponent(repoId)}/files`),
+      { method: 'GET' }
+    );
+    return data.files;
+  },
+
+  async fetchRepositoryFile(
+    repoId: string,
+    path: string,
+    baseUrl = DEFAULT_API_BASE
+  ): Promise<BackendFileContent> {
+    const query = new URLSearchParams({ path });
+    return requestWithTimeout<BackendFileContent>(
+      buildApiUrl(baseUrl, `/api/repos/${encodeURIComponent(repoId)}/file?${query}`),
+      { method: 'GET' }
+    );
+  },
+
+  async fetchRepositoryGraph(
+    repoId: string,
+    baseUrl = DEFAULT_API_BASE
+  ): Promise<BackendGraphResponse> {
+    return requestWithTimeout<BackendGraphResponse>(
+      buildApiUrl(baseUrl, `/api/repos/${encodeURIComponent(repoId)}/graph`),
+      { method: 'GET' }
+    );
+  },
+
+  async repositoryAnalysisUnavailable(): Promise<{
+    ok: boolean;
+    data?: AnalyzeRepoResponse;
+    error: string;
+    errorCode?: PipelineErrorState['code'];
+  }> {
+    return {
+      ok: false,
+      error: 'Repository analysis is unavailable: the shared backend does not implement ingestion.',
+    };
   },
 
   async queryCodeAssistant(
@@ -288,36 +380,24 @@ export const RepoLensApiService = {
     baseUrl = DEFAULT_API_BASE
   ): Promise<{ ok: boolean; data?: RagQueryResponse; error?: string }> {
     try {
-      const data = await requestWithTimeout<RagQueryResponse>(
-        buildApiUrl(baseUrl, '/assistant/query'),
+      const response = await requestWithTimeout<{
+        answer: string;
+        citations?: BackendChatCitation[];
+        validation?: { valid?: boolean; referenced?: string[] };
+        conversation_id?: string;
+      }>(
+        buildApiUrl(baseUrl, '/api/chat'),
         {
           method: 'POST',
           body: JSON.stringify(payload),
-        }
+        },
+        60000
       );
-      return { ok: true, data };
-    } catch {
+      return { ok: true, data: normalizeChatResponse(response) };
+    } catch (err) {
       return {
         ok: false,
-        error:
-          'Graph-Assisted RAG backend is not connected yet. Displaying structured DEMO preview response.',
-      };
-    }
-  },
-
-  async fetchAnalysisHistory(
-    baseUrl = DEFAULT_API_BASE
-  ): Promise<{ ok: boolean; data?: HistoryEntry[]; error?: string }> {
-    try {
-      const data = await requestWithTimeout<HistoryEntry[]>(
-        buildApiUrl(baseUrl, '/history'),
-        { method: 'GET' }
-      );
-      return { ok: true, data };
-    } catch {
-      return {
-        ok: false,
-        error: 'FastAPI SQLite history store unavailable; showing DEMO entries.',
+        error: err instanceof Error ? err.message : 'The chat request failed.',
       };
     }
   },

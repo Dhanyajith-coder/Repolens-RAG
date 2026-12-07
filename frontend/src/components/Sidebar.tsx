@@ -39,7 +39,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => window.removeEventListener('mousedown', handlePointerDown);
   }, [isJobDetailsOpen]);
 
-  const score = Math.max(0, Math.min(100, activeRepo.healthScore));
+  const score =
+    activeRepo.healthScore === null
+      ? null
+      : Math.max(0, Math.min(100, activeRepo.healthScore));
 
   const statusLabel =
     jobState.status === 'pending' || jobState.status === 'indexing' || isAnalyzing
@@ -201,7 +204,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div>
               <div className="font-sans font-light text-2xl text-[#0F172A] tabular-nums leading-none">
-                {score}
+                {score ?? '—'}
               </div>
               <div className="mt-1.5 text-[11px] text-[#64748B]">Health</div>
             </div>

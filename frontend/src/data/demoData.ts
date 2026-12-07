@@ -316,7 +316,7 @@ export const DEMO_GRAPH_NODES: Node<ArchNodeData>[] = [
       filePath: 'src/api/routes.py',
       lineRange: '1–186',
       health: 'healthy',
-      summary: 'Exposes /analyze, /graph, and /assistant/query FastAPI endpoints with Pydantic models.',
+      summary: 'Demo API module; live integration uses /health, /api/repos, /api/chat, and repository graph/file routes.',
       metrics: { loc: 186, fanIn: 1, fanOut: 3 },
     },
   },

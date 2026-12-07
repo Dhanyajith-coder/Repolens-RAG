@@ -11,7 +11,6 @@ import {
   Network,
   Sparkles,
 } from 'lucide-react';
-import { DEMO_ASSISTANT_ANSWERS } from '../../data/demoData';
 import { redactSecrets } from '../../data/demoSourceFiles';
 import { RepoLensApiService } from '../../services/api';
 import { ChatMessage, RepositoryInfo, StructuredCitation } from '../../types/repolens';
@@ -21,8 +20,6 @@ import { CodeViewerDrawer } from '../CodeViewerDrawer';
 interface AiAssistantViewProps {
   activeRepo: RepositoryInfo;
   apiBaseUrl: string;
-  hybridAlpha: number;
-  graphHopDepth: number;
   isFocusMode?: boolean;
   prefilledPrompt?: string | null;
   onClearPrefilledPrompt?: () => void;
@@ -37,8 +34,6 @@ function getCitationStatusStyle(status: StructuredCitation['status']): string {
 export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   activeRepo,
   apiBaseUrl,
-  hybridAlpha,
-  graphHopDepth,
   isFocusMode = false,
   prefilledPrompt,
   onClearPrefilledPrompt,
@@ -50,15 +45,14 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   const [expandedContextMap, setExpandedContextMap] = useState<Record<string, boolean>>({});
   const [activeViewerCitation, setActiveViewerCitation] = useState<StructuredCitation | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
-  const streamTimerRef = useRef<number | null>(null);
+  const conversationIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    return () => {
-      if (streamTimerRef.current !== null) {
-        window.clearInterval(streamTimerRef.current);
-      }
-    };
-  }, []);
+    conversationIdRef.current = undefined;
+    setMessages([]);
+    setExpandedContextMap({});
+    setActiveViewerCitation(null);
+  }, [activeRepo.id]);
 
   useEffect(() => {
     if (prefilledPrompt) {
@@ -76,46 +70,6 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       ...prev,
       [messageId]: !prev[messageId],
     }));
-  };
-
-  const streamAssistantMessage = (finalMsg: ChatMessage) => {
-    const fullText = finalMsg.content;
-    const words = fullText.split(' ');
-    let idx = Math.min(4, words.length);
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        ...finalMsg,
-        content: words.slice(0, idx).join(' '),
-        is_streaming: true,
-      },
-    ]);
-
-    if (streamTimerRef.current !== null) {
-      window.clearInterval(streamTimerRef.current);
-    }
-
-    streamTimerRef.current = window.setInterval(() => {
-      idx = Math.min(words.length, idx + 4);
-      const isDone = idx >= words.length;
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === finalMsg.id
-            ? {
-                ...m,
-                content: words.slice(0, idx).join(' '),
-                is_streaming: !isDone,
-              }
-            : m
-        )
-      );
-      if (isDone && streamTimerRef.current !== null) {
-        window.clearInterval(streamTimerRef.current);
-        streamTimerRef.current = null;
-        setIsLoading(false);
-      }
-    }, 35);
   };
 
   const submitQuestion = async (questionText: string) => {
@@ -138,97 +92,47 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     const backendResp = await RepoLensApiService.queryCodeAssistant(
       {
         repo_id: activeRepo.id,
-        question: trimmed,
-        hybrid_alpha: hybridAlpha,
-        graph_hop_depth: graphHopDepth,
+        query: trimmed,
+        conversation_id: conversationIdRef.current,
+        history: messages.slice(-10).map(({ role, content }) => ({ role, content })),
+        top_k: 8,
+        token_budget: 2048,
+        use_graph: true,
       },
       apiBaseUrl
     );
 
-    if (backendResp.ok && backendResp.data) {
-      const normalizedCitations: StructuredCitation[] =
-        backendResp.data.structured_citations ||
-        backendResp.data.citations.map((cit, i) => ({
-          chunk_id: cit.chunk_id || `chk_${i + 1}`,
-          file_path: cit.filePath,
-          line_range: cit.line_range || [1, 20],
-          status: cit.status || 'valid',
-          symbol: cit.symbol,
-          node_id: cit.nodeId,
-        }));
-
-      const assistantMsg: ChatMessage = {
-        id: `ai-${Date.now()}`,
-        role: 'assistant',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        content: backendResp.data.answer,
-        citations: normalizedCitations,
-        is_streaming: false,
-        referencedSymbols: backendResp.data.referenced_symbols,
-        relatedNodeIds: backendResp.data.related_node_ids,
-        isDemoPreview: false,
-      };
-      streamAssistantMessage(assistantMsg);
+    const responseData = backendResp.data;
+    if (!backendResp.ok || !responseData) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ai-error-${Date.now()}`,
+          role: 'assistant',
+          timestamp: 'Request failed',
+          content: `The backend chat request failed: ${backendResp.error || 'Unknown error'}. No demo answer was substituted.`,
+          citations: [],
+          is_streaming: false,
+        },
+      ]);
+      setIsLoading(false);
       return;
     }
 
-    const matchedDemo = DEMO_ASSISTANT_ANSWERS[trimmed];
-
-    const demoMsg: ChatMessage = matchedDemo
-      ? {
-          id: `ai-${Date.now()}`,
-          role: 'assistant',
-          timestamp: 'SSE Grounded',
-          ...matchedDemo,
-          is_streaming: false,
-        }
-      : {
-          id: `ai-${Date.now()}`,
-          role: 'assistant',
-          timestamp: 'SSE Grounded',
-          isDemoPreview: true,
-          is_streaming: false,
-          content: `Query "${trimmed}" grounded across ${activeRepo.owner}/${activeRepo.name} AST chunks and ${graphHopDepth}-hop NetworkX neighbors.`,
-          sections: [
-            {
-              heading: 'Hybrid RAG Retrieval Plan',
-              body: `Executes BM25 lexical matching alongside ChromaDB vector scoring (alpha=${hybridAlpha.toFixed(
-                2
-              )}) centered on dep_builder.py and hybrid_rag.py.`,
-            },
-          ],
-          codeSnippet: {
-            language: 'python',
-            filePath: 'src/retrieval/hybrid_rag.py',
-            startLine: 49,
-            code: `seed_chunks = retriever.reciprocal_rank_fusion([], [], alpha=${hybridAlpha.toFixed(
-              2
-            )})
-expanded_nodes = graph.expand_neighbors(seed_chunks[:5], depth=${graphHopDepth})`,
-          },
-          citations: [
-            {
-              chunk_id: 'chk_dep_04',
-              file_path: 'src/graph/dep_builder.py',
-              line_range: [43, 56],
-              status: 'valid',
-              symbol: 'DependencyGraph',
-              node_id: 'file-dep-builder',
-            },
-            {
-              chunk_id: 'chk_rag_07',
-              file_path: 'src/retrieval/hybrid_rag.py',
-              line_range: [49, 66],
-              status: 'valid',
-              symbol: 'query_graph_rag',
-              node_id: 'fn-query-rag',
-            },
-          ],
-          referencedSymbols: ['DependencyGraph', 'query_graph_rag()', 'HybridRetriever'],
-          relatedNodeIds: ['file-dep-builder', 'fn-query-rag', 'cls-depgraph'],
-        };
-
-    streamAssistantMessage(demoMsg);
+    conversationIdRef.current = responseData.conversation_id;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `ai-${Date.now()}`,
+        role: 'assistant',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        content: responseData.answer,
+        citations: responseData.citations,
+        is_streaming: false,
+        isDemoPreview: false,
+      },
+    ]);
+    setIsLoading(false);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -538,6 +442,8 @@ expanded_nodes = graph.expand_neighbors(seed_chunks[:5], depth=${graphHopDepth})
       {/* Code Viewer Slide-Over Drawer */}
       <CodeViewerDrawer
         citation={activeViewerCitation}
+        repoId={activeRepo.id}
+        apiBaseUrl={apiBaseUrl}
         commitSha={activeRepo.fullCommitSha || activeRepo.commitSha}
         onClose={() => setActiveViewerCitation(null)}
         onInspectInGraph={onJumpToGraphNode}

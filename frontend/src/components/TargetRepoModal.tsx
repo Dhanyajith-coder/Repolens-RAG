@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { RepoPreset, SAMPLE_REPO_PRESETS } from '../data/repoPresets';
-import { validateRepoUrlSecurity } from '../services/api';
+import { BackendRepository, validateRepoUrlSecurity } from '../services/api';
 import {
   IndexingJobState,
   PipelineErrorCode,
@@ -30,6 +30,9 @@ interface TargetRepoModalProps {
   jobState?: IndexingJobState;
   isAnalyzing: boolean;
   onClose: () => void;
+  backendRepositories: BackendRepository[];
+  repositoryListError: string | null;
+  onSelectBackendRepository: (repository: BackendRepository) => void;
   onOpenUploadZip?: () => void;
   onRunAnalysis: (
     normalizedUrl: string,
@@ -45,6 +48,9 @@ export const TargetRepoModal: React.FC<TargetRepoModalProps> = ({
   jobState,
   isAnalyzing,
   onClose,
+  backendRepositories,
+  repositoryListError,
+  onSelectBackendRepository,
   onOpenUploadZip,
   onRunAnalysis,
 }) => {
@@ -225,14 +231,47 @@ export const TargetRepoModal: React.FC<TargetRepoModalProps> = ({
               </div>
             )}
 
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+              Repository ingestion is unavailable in the shared backend. The analysis form and
+              sample presets below are demo-only; choose an indexed repository to load live data.
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.16em] text-[#64748B]">
+                <span className="text-[#0F172A]">Indexed backend repositories</span>
+                <span>{backendRepositories.length} available</span>
+              </div>
+              {repositoryListError ? (
+                <p className="text-xs text-amber-800">{repositoryListError}</p>
+              ) : backendRepositories.length === 0 ? (
+                <p className="text-xs text-[#64748B]">No indexed repositories are available.</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {backendRepositories.map((repository) => (
+                    <button
+                      key={repository.repo_id}
+                      type="button"
+                      onClick={() => onSelectBackendRepository(repository)}
+                      className="px-3.5 py-2 rounded-full text-xs font-mono transition-colors inline-flex items-center gap-2 border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                    >
+                      <span>{repository.repo_id}</span>
+                      <span className="text-[10px] opacity-75">
+                        {repository.file_count} files
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Quick-Select Preset Chips */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.16em] text-[#64748B]">
                 <span className="inline-flex items-center gap-1.5 text-[#0F172A]">
                   <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>Sample Repositories</span>
+                  <span>Demo Repository Presets</span>
                 </span>
-                <span>1-Click Switch</span>
+                <span>Preview only</span>
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -381,20 +420,11 @@ export const TargetRepoModal: React.FC<TargetRepoModalProps> = ({
                   </button>
                   <button
                     type="submit"
-                    disabled={isAnalyzing}
+                    disabled
                     className="flex-1 sm:flex-initial h-10 px-5 metallic-cta text-[11px] font-mono uppercase tracking-[0.16em] inline-flex items-center justify-center gap-2 disabled:opacity-60"
                   >
-                    {isAnalyzing ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Analyzing…</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Analyze Repo</span>
-                      </>
-                    )}
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Analysis unavailable</span>
                   </button>
                 </div>
               </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -8,11 +8,14 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { getDemoSourceFile } from '../data/demoSourceFiles';
+import { redactSecrets } from '../data/demoSourceFiles';
+import { RepoLensApiService } from '../services/api';
 import { StructuredCitation } from '../types/repolens';
 
 interface CodeViewerDrawerProps {
   citation: StructuredCitation | null;
+  repoId: string;
+  apiBaseUrl: string;
   commitSha: string;
   onClose: () => void;
   onInspectInGraph?: (nodeId: string) => void;
@@ -20,17 +23,50 @@ interface CodeViewerDrawerProps {
 
 export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
   citation,
+  repoId,
+  apiBaseUrl,
   commitSha,
   onClose,
   onInspectInGraph,
 }) => {
   const firstHighlightedLineRef = useRef<HTMLDivElement>(null);
-
-  const sourceData = citation ? getDemoSourceFile(citation.file_path) : null;
+  const [sourceContent, setSourceContent] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [startLine, endLine] = citation ? citation.line_range : [1, 1];
 
   useEffect(() => {
     if (!citation) return;
+    let isCurrent = true;
+    setSourceContent(null);
+    setLoadError(null);
+    setIsLoading(true);
+    RepoLensApiService.fetchRepositoryFile(repoId, citation.file_path, apiBaseUrl)
+      .then((response) => {
+        if (isCurrent) setSourceContent(response.content);
+      })
+      .catch((error: unknown) => {
+        if (isCurrent) {
+          setLoadError(error instanceof Error ? error.message : 'File content could not be loaded.');
+        }
+      })
+      .finally(() => {
+        if (isCurrent) setIsLoading(false);
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [citation, repoId, apiBaseUrl]);
+
+  const redactedSource = useMemo(
+    () => (sourceContent === null ? null : redactSecrets(sourceContent)),
+    [sourceContent]
+  );
+  const lines = redactedSource?.sanitized.split(/\r?\n/) || [];
+  const language = citation?.file_path.split('.').pop()?.toUpperCase() || 'TEXT';
+
+  useEffect(() => {
+    if (!citation || !redactedSource) return;
     const timer = window.setTimeout(() => {
       firstHighlightedLineRef.current?.scrollIntoView({
         behavior: 'smooth',
@@ -38,11 +74,11 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
       });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [citation]);
+  }, [citation, redactedSource]);
 
   return (
     <AnimatePresence>
-      {citation && sourceData && (
+      {citation && (
         <motion.aside
           key={`${citation.chunk_id}-${citation.file_path}`}
           initial={{ x: 40, opacity: 0, filter: 'blur(3px)' }}
@@ -82,15 +118,16 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
 
               <div className="flex items-center gap-2 font-mono text-sm font-medium text-[#0F172A] truncate">
                 <FileCode2 className="w-4 h-4 text-[#2563EB] shrink-0" />
-                <span className="truncate">{sourceData.filePath}</span>
+                <span className="truncate">{citation.file_path}</span>
               </div>
 
               <div className="text-[11px] font-mono text-[#475569]">
                 Highlighted Lines {startLine}–{endLine} · Commit {commitSha.slice(0, 12)} ·{' '}
-                {sourceData.language}
-                {sourceData.redactedCount > 0 && (
+                {language}
+                {(redactedSource?.redactedCount || 0) > 0 && (
                   <span className="ml-2 text-red-600 font-medium">
-                    ({sourceData.redactedCount} secret{sourceData.redactedCount === 1 ? '' : 's'} masked)
+                    ({redactedSource?.redactedCount} secret
+                    {redactedSource?.redactedCount === 1 ? '' : 's'} masked)
                   </span>
                 )}
               </div>
@@ -119,7 +156,12 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
           {/* Line-Numbered Dark Slate Code Well for High Syntax Contrast */}
           <div className="flex-1 min-h-0 overflow-auto bg-[#0F172A] p-4 sm:p-5 font-mono text-xs leading-relaxed">
             <div className="rounded-xl border border-slate-700/80 bg-[#0B1220] overflow-hidden">
-              {sourceData.lines.map((lineText, idx) => {
+              {isLoading ? (
+                <div className="p-5 text-slate-300">Loading file content…</div>
+              ) : loadError ? (
+                <div role="alert" className="p-5 text-red-300">{loadError}</div>
+              ) : (
+                lines.map((lineText, idx) => {
                 const lineNumber = idx + 1;
                 const isHighlighted = lineNumber >= startLine && lineNumber <= endLine;
                 const isFirstHighlight = lineNumber === startLine;
@@ -146,7 +188,8 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
                     </pre>
                   </div>
                 );
-              })}
+                })
+              )}
             </div>
           </div>
 

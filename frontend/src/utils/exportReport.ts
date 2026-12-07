@@ -17,7 +17,10 @@ export function triggerBlobDownload(filename: string, content: string, mimeType:
 }
 
 function getExportContext(activeRepo: RepositoryInfo) {
-  const modularityScore = Math.min(99, Math.max(70, activeRepo.healthScore + 5));
+  const modularityScore =
+    activeRepo.healthScore === null
+      ? null
+      : Math.min(99, Math.max(70, activeRepo.healthScore + 5));
   const flaggedCycles =
     activeRepo.status === 'Warning' || activeRepo.name === 'neural-gateway'
       ? ['src/graph/dep_builder.py <-> src/retrieval/hybrid_rag.py']
@@ -120,8 +123,8 @@ export function downloadMarkdownReport(
     `- **Summary**: ${analysisSummaryNote}`,
     '',
     '## Health & Topology Metrics',
-    `- **Health Score**: ${activeRepo.healthScore}/100`,
-    `- **Modularity Index**: ${modularityScore}/100`,
+    `- **Health Score**: ${activeRepo.healthScore === null ? 'Not provided' : `${activeRepo.healthScore}/100`}`,
+    `- **Modularity Index**: ${modularityScore === null ? 'Not provided' : `${modularityScore}/100`}`,
     `- **Indexed Files**: ${activeRepo.totalFiles}`,
     `- **Extracted AST Symbols**: ${activeRepo.totalSymbols}`,
     `- **Dependency Edges**: ${activeRepo.totalDependencies}`,
@@ -149,7 +152,7 @@ export async function copyShareableSummary(
   const { modularityScore, flaggedCycles } = getExportContext(activeRepo);
   const summaryText = [
     `RepoLens Summary: ${activeRepo.owner}/${activeRepo.name}@${activeRepo.selectedRef.value} (${activeRepo.commitSha})`,
-    `Health: ${activeRepo.healthScore}/100 | Modularity: ${modularityScore}/100 | Files: ${activeRepo.totalFiles} | AST Symbols: ${activeRepo.totalSymbols}`,
+    `Health: ${activeRepo.healthScore === null ? 'Not provided' : `${activeRepo.healthScore}/100`} | Modularity: ${modularityScore === null ? 'Not provided' : `${modularityScore}/100`} | Files: ${activeRepo.totalFiles} | AST Symbols: ${activeRepo.totalSymbols}`,
     `Cycles: ${flaggedCycles.length > 0 ? flaggedCycles.join(', ') : 'None (Clean DAG)'}`,
     `Note: ${analysisSummaryNote}`,
   ].join('\n');

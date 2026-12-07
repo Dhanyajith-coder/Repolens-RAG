@@ -29,7 +29,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { DEMO_GRAPH_EDGES, DEMO_GRAPH_NODES } from '../../data/demoData';
+import { BackendGraphResponse, RepoLensApiService } from '../../services/api';
 import {
   ArchEdgeMeta,
   ArchNodeCategory,
@@ -44,6 +44,7 @@ import { ArchitectureNode } from './ArchitectureNode';
 
 interface ArchitectureExplorerViewProps {
   activeRepo: RepositoryInfo;
+  apiBaseUrl: string;
   isAnalyzing?: boolean;
   closeInspectorSignal?: number;
   openInspectorSignal?: number;
@@ -106,53 +107,75 @@ function collectReachable(
   return visited;
 }
 
-const TREE_LAYOUT_CONFIG = {
-  nodeWidth: 250,
-  nodeHeight: 112,
-  nodesep: 80,
-  ranksep: 110,
-} as const;
-
-const TREE_SLOTS: Record<string, { rank: number; col: number }> = {
-  'root-repo': { rank: 0, col: 2.5 },
-  'dir-api': { rank: 1, col: 0.5 },
-  'dir-ingestion': { rank: 1, col: 2 },
-  'dir-graph': { rank: 1, col: 3 },
-  'dir-retrieval': { rank: 1, col: 4.5 },
-  'file-routes': { rank: 2, col: 0 },
-  'file-auth': { rank: 2, col: 1 },
-  'file-ast': { rank: 2, col: 2 },
-  'file-dep-builder': { rank: 2, col: 3 },
-  'file-hybrid-rag': { rank: 2, col: 4 },
-  'file-db': { rank: 2, col: 5 },
-  'fn-verify-jwt': { rank: 3, col: 1 },
-  'cls-treesitter': { rank: 3, col: 2 },
-  'cls-depgraph': { rank: 3, col: 3 },
-  'fn-query-rag': { rank: 3, col: 4 },
-  'dep-treesitter': { rank: 4, col: 2 },
-  'dep-networkx': { rank: 4, col: 3 },
-  'dep-chromadb': { rank: 4, col: 4 },
-  'dep-sqlite': { rank: 4, col: 5 },
-};
-
-function applyTreeLayout(rawNodes: Node<ArchNodeData>[]): Node<ArchNodeData>[] {
-  const colStep = TREE_LAYOUT_CONFIG.nodeWidth + TREE_LAYOUT_CONFIG.nodesep;
-  const rowStep = TREE_LAYOUT_CONFIG.nodeHeight + TREE_LAYOUT_CONFIG.ranksep;
-
-  return rawNodes.map((node) => {
-    const slot = TREE_SLOTS[node.id];
-    if (!slot) return node;
+function mapBackendGraph(graph: BackendGraphResponse): {
+  nodes: Node<ArchNodeData>[];
+  edges: Edge<ArchEdgeMeta>[];
+} {
+  const nodes = graph.nodes.map((node): Node<ArchNodeData> => {
+    const rawKind = node.data.symbol_type || 'file';
+    const category: ArchNodeCategory =
+      rawKind === 'class'
+        ? 'class'
+        : rawKind === 'function' || rawKind === 'method'
+          ? 'function'
+          : rawKind === 'import'
+            ? 'import'
+            : rawKind === 'dependency'
+              ? 'dependency'
+              : 'file';
+    const start = node.data.start_line;
+    const end = node.data.end_line;
     return {
-      ...node,
-      position: {
-        x: Math.round(slot.col * colStep),
-        y: Math.round(slot.rank * rowStep),
+      id: node.id,
+      type: 'architectureNode',
+      position: node.position,
+      data: {
+        label: node.data.label || node.data.symbol_name || node.id,
+        category,
+        filePath: node.data.file_path || '',
+        lineRange: start ? `${start}-${end || start}` : undefined,
+        health: 'healthy',
+        summary: node.data.qualified_name || node.data.file_path || node.id,
+        metrics: {
+          fanIn: node.data.in_degree || 0,
+          fanOut: node.data.out_degree || 0,
+        },
       },
     };
   });
+  const edges = graph.edges.map((edge): Edge<ArchEdgeMeta> => {
+    const rawType = edge.data?.relationship_type || edge.label || 'references';
+    const edgeType: GraphEdgeType =
+      rawType === 'imports' ||
+      rawType === 'calls' ||
+      rawType === 'inherits' ||
+      rawType === 'contains' ||
+      rawType === 'references'
+        ? rawType
+        : rawType === 'defines'
+          ? 'contains'
+          : 'references';
+    const rawConfidence = edge.data?.confidence;
+    const confidence: GraphEdgeConfidence =
+      rawConfidence === 'ambiguous' || rawConfidence === 'unresolved'
+        ? rawConfidence
+        : 'resolved';
+    return {
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      type: 'architectureEdge',
+      label: rawType,
+      data: {
+        relationship: edgeType,
+        edgeType,
+        confidence,
+        health: 'healthy',
+      },
+    };
+  });
+  return { nodes, edges };
 }
-
-const INITIAL_LAYOUT_NODES = applyTreeLayout(DEMO_GRAPH_NODES);
 
 function getConfidenceBadgeStyle(confidence: GraphEdgeConfidence): string {
   if (confidence === 'resolved') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
@@ -182,6 +205,7 @@ function resolveEdgeAttributes(data?: Partial<ArchEdgeMeta>): {
 
 const ArchitectureCanvasInner: React.FC<ArchitectureExplorerViewProps> = ({
   activeRepo,
+  apiBaseUrl,
   isAnalyzing = false,
   closeInspectorSignal = 0,
   openInspectorSignal = 0,
@@ -190,8 +214,10 @@ const ArchitectureCanvasInner: React.FC<ArchitectureExplorerViewProps> = ({
   onAskAssistantAboutNode,
 }) => {
   const { zoomIn, zoomOut, fitView, setCenter } = useReactFlow();
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node<ArchNodeData>>(INITIAL_LAYOUT_NODES);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge<ArchEdgeMeta>>(DEMO_GRAPH_EDGES);
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node<ArchNodeData>>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge<ArchEdgeMeta>>([]);
+  const [isLoadingGraph, setIsLoadingGraph] = useState(false);
+  const [graphError, setGraphError] = useState<string | null>(null);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -204,6 +230,33 @@ const ArchitectureCanvasInner: React.FC<ArchitectureExplorerViewProps> = ({
 
   const categoryMenuRef = useRef<HTMLDivElement>(null);
   const controlsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let isCurrent = true;
+    setIsLoadingGraph(true);
+    setGraphError(null);
+    setNodes([]);
+    setEdges([]);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    RepoLensApiService.fetchRepositoryGraph(activeRepo.id, apiBaseUrl)
+      .then((response) => {
+        if (!isCurrent) return;
+        const graph = mapBackendGraph(response);
+        setNodes(graph.nodes);
+        setEdges(graph.edges);
+      })
+      .catch((error: unknown) => {
+        if (!isCurrent) return;
+        setGraphError(error instanceof Error ? error.message : 'Architecture graph could not be loaded.');
+      })
+      .finally(() => {
+        if (isCurrent) setIsLoadingGraph(false);
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [activeRepo.id, apiBaseUrl, setEdges, setNodes]);
 
   useEffect(() => {
     const handlePointerDown = (e: MouseEvent) => {
@@ -230,42 +283,14 @@ const ArchitectureCanvasInner: React.FC<ArchitectureExplorerViewProps> = ({
   useEffect(() => {
     if (openInspectorSignal === 0) return;
     setSelectedEdgeId(null);
-    setSelectedNodeId((prev) => prev || 'file-dep-builder');
-  }, [openInspectorSignal]);
+    setSelectedNodeId((prev) => prev || nodes[0]?.id || null);
+  }, [openInspectorSignal, nodes]);
 
   useEffect(() => {
-    setNodes((prev) =>
-      prev.map((node) => {
-        if (node.id === 'root-repo') {
-          return {
-            ...node,
-            data: {
-              ...node.data,
-              label: `${activeRepo.owner}/${activeRepo.name}`,
-              summary: `Root repository boundary anchored at commit ${activeRepo.commitSha} on ${activeRepo.selectedRef.value}.`,
-              metrics: {
-                loc: activeRepo.totalFiles * 98,
-                fanIn: 0,
-                fanOut: 4,
-              },
-            },
-          };
-        }
-        if (node.id === 'file-dep-builder') {
-          const isWarning =
-            activeRepo.status === 'Warning' || activeRepo.name === 'neural-gateway';
-          return {
-            ...node,
-            data: {
-              ...node.data,
-              health: isWarning ? 'issue' : 'healthy',
-            },
-          };
-        }
-        return node;
-      })
-    );
-  }, [activeRepo, setNodes]);
+    if (nodes.length === 0) return;
+    const timer = window.setTimeout(() => fitView({ padding: 0.18, duration: 350 }), 50);
+    return () => window.clearTimeout(timer);
+  }, [nodes.length, fitView]);
 
   const focusNodeById = useCallback(
     (nodeId: string) => {
@@ -451,8 +476,6 @@ const ArchitectureCanvasInner: React.FC<ArchitectureExplorerViewProps> = ({
   }, [selectedNodeId, edges, nodes]);
 
   const handleResetGraph = () => {
-    setNodes(applyTreeLayout(DEMO_GRAPH_NODES));
-    setEdges(DEMO_GRAPH_EDGES);
     setSearchQuery('');
     setCategoryFilter('all');
     setSelectedNodeId(null);
@@ -749,10 +772,24 @@ const ArchitectureCanvasInner: React.FC<ArchitectureExplorerViewProps> = ({
         <Panel position="bottom-right" className="!m-4 pointer-events-none max-w-md">
           <div className="px-2.5 py-1 rounded-full bg-white/60 backdrop-blur-sm text-[11px] text-[#475569] inline-flex items-center gap-1.5">
             <Info className="w-3 h-3 text-[#2563EB] shrink-0" />
-            <span>Call edges are approximate · Click nodes or edges to inspect</span>
+            <span>Backend relationship confidence · Click nodes or edges to inspect</span>
           </div>
         </Panel>
       </ReactFlow>
+      {(isLoadingGraph || graphError || nodes.length === 0) && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center p-6 pointer-events-none">
+          <div
+            role={graphError ? 'alert' : 'status'}
+            className="max-w-md rounded-2xl bg-white/90 backdrop-blur-xl border border-white shadow-lg px-6 py-5 text-center text-sm text-[#334155]"
+          >
+            {isLoadingGraph
+              ? 'Loading architecture graph from the backend…'
+              : graphError
+                ? `Architecture graph unavailable: ${graphError}`
+                : 'No graph nodes were returned for this repository.'}
+          </div>
+        </div>
+      )}
 
       {/* Frosted Node Inspector */}
       {selectedNode && (

@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+import {
+  buildApiUrl,
+  normalizeChatResponse,
+  RepoLensApiService,
+} from './api';
+
+const originalFetch = globalThis.fetch;
+Object.defineProperty(globalThis, 'window', { configurable: true, value: globalThis });
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+test('buildApiUrl joins API paths without adding the legacy prefix', () => {
+  assert.equal(buildApiUrl('http://localhost:8000/', '/health'), 'http://localhost:8000/health');
+  assert.equal(
+    buildApiUrl('http://localhost:8000/api/v1', '/api/repos'),
+    'http://localhost:8000/api/repos'
+  );
+});
+
+test('service requests use the shared backend paths and chat response contract', async () => {
+  const requests: { url: string; init?: RequestInit }[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    requests.push({ url, init });
+    const payload =
+      url.endsWith('/health')
+        ? { status: 'healthy', environment: 'test', ollama: { reachable: true, model: 'test-model', model_ready: true } }
+        : url.endsWith('/api/repos')
+          ? { repositories: [{ repo_id: 'org/repo', commit_sha: 'abc', chunk_count: 1, symbol_count: 1, relationship_count: 0, file_count: 1, files: ['src/main.py'] }] }
+          : url.endsWith('/files')
+            ? { files: [{ file_path: 'src/main.py', chunk_count: 1, symbols: [] }] }
+            : url.includes('/file?')
+              ? { repo_id: 'org/repo', file_path: 'src/main.py', total_lines: 1, content: 'print("ok")' }
+              : url.endsWith('/graph')
+                ? { repo_id: 'org/repo', nodes: [], edges: [] }
+                : {
+                    answer: 'The answer [C1].',
+                    citations: [{
+                      citation_id: 'C1',
+                      chunk_id: 'chunk-1',
+                      file_path: 'src/main.py',
+                      symbol_name: 'main',
+                      start_line: 4,
+                      end_line: 8,
+                      excerpt: 'main()',
+                    }],
+                    validation: { valid: true, referenced: ['C1'], issues: [] },
+                    conversation_id: 'conversation-1',
+                  };
+    return new Response(JSON.stringify(payload), { status: 200 });
+  };
+
+  const health = await RepoLensApiService.checkBackendHealth('http://api.test');
+  assert.equal(health.connected, true);
+  assert.equal(health.environment, 'test');
+  assert.equal(health.ollama?.model, 'test-model');
+
+  assert.equal((await RepoLensApiService.listRepositories('http://api.test'))[0].repo_id, 'org/repo');
+  assert.equal((await RepoLensApiService.fetchRepositoryFiles('org/repo', 'http://api.test'))[0].file_path, 'src/main.py');
+  assert.equal((await RepoLensApiService.fetchRepositoryFile('org/repo', 'src/main.py', 'http://api.test')).content, 'print("ok")');
+  await RepoLensApiService.fetchRepositoryGraph('org/repo', 'http://api.test');
+
+  const chat = await RepoLensApiService.queryCodeAssistant(
+    { repo_id: 'org/repo', query: 'Where is main?', use_graph: true, top_k: 8 },
+    'http://api.test'
+  );
+  assert.equal(chat.ok, true);
+  assert.deepEqual(chat.data?.citations[0], {
+    chunk_id: 'chunk-1',
+    file_path: 'src/main.py',
+    line_range: [4, 8],
+    status: 'valid',
+    symbol: 'main',
+  });
+  assert.equal(chat.data?.conversation_id, 'conversation-1');
+
+  assert.deepEqual(
+    requests.map(({ url }) => new URL(url).pathname),
+    ['/health', '/api/repos', '/api/repos/org%2Frepo/files', '/api/repos/org%2Frepo/file', '/api/repos/org%2Frepo/graph', '/api/chat']
+  );
+  assert.equal(
+    new URL(requests[3].url).searchParams.get('path'),
+    'src/main.py'
+  );
+  const request = requests[requests.length - 1];
+  assert.deepEqual(JSON.parse(String(request.init?.body)), {
+    repo_id: 'org/repo',
+    query: 'Where is main?',
+    use_graph: true,
+    top_k: 8,
+  });
+});
+
+test('chat citations remain unverified when validation does not reference them', () => {
+  const response = normalizeChatResponse({
+    answer: 'No citation tag in the answer.',
+    citations: [{ citation_id: 'C1', file_path: 'src/main.py', start_line: 4, end_line: 8 }],
+    validation: { valid: true, referenced: [] },
+  });
+
+  assert.equal(response.citations[0].status, 'unverified');
+  assert.deepEqual(response.citations[0].line_range, [4, 8]);
+});

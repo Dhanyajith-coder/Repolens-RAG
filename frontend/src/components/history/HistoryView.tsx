@@ -51,9 +51,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onSelectHistoryEntry }
             Analysis History
           </h1>
           <p className="mt-3 text-xs sm:text-sm text-[#475569]">
-            Commit-pinned repository snapshots stored for SQLite &amp; ChromaDB indexing reference.
+            History is demo-only; the shared backend does not provide a history endpoint.
           </p>
         </div>
+      </div>
+
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+        These entries are static demo snapshots. Loading one changes only the frontend preview.
       </div>
 
       {/* Search & Filter Bar */}

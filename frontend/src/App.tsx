@@ -45,6 +45,7 @@ import {
 import { buildFallbackRepositoryInfo, normalizeGitHubUrl } from './data/repoPresets';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import {
+  BackendRepository,
   BackendHealthResponse,
   RepoLensApiService,
   validateRepoUrlSecurity,
@@ -80,6 +81,34 @@ const TOP_NAV_TABS: { id: NavigationSection; label: string }[] = [
   { id: 'assistant', label: 'AI Assistant' },
 ];
 
+function mapBackendRepository(repository: BackendRepository): RepositoryInfo {
+  const [owner, ...nameParts] = repository.repo_id.split('/');
+  const name = nameParts.join('/') || owner;
+  const commitSha = repository.commit_sha || '';
+  return {
+    id: repository.repo_id,
+    name,
+    owner: nameParts.length > 0 ? owner : 'Backend',
+    url: '',
+    defaultBranch: 'indexed',
+    selectedRef: {
+      type: 'commit',
+      label: commitSha ? commitSha.slice(0, 7) : 'indexed',
+      value: commitSha || 'indexed',
+    },
+    commitSha: commitSha ? commitSha.slice(0, 7) : 'unknown',
+    fullCommitSha: commitSha,
+    lastIndexed: 'Available in backend dataset',
+    healthScore: null,
+    totalFiles: repository.file_count,
+    totalSymbols: repository.symbol_count,
+    totalDependencies: repository.relationship_count,
+    status: 'Preview Ready',
+    isDemo: false,
+    languages: [],
+  };
+}
+
 function loadInitialSettings(): RepoLensSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -97,6 +126,8 @@ export default function App() {
   const [copiedSummaryRecently, setCopiedSummaryRecently] = useState(false);
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [activeRepo, setActiveRepo] = useState<RepositoryInfo>(DEMO_REPOSITORY);
+  const [backendRepositories, setBackendRepositories] = useState<BackendRepository[]>([]);
+  const [repositoryListError, setRepositoryListError] = useState<string | null>(null);
   const [settings, setSettings] = useState<RepoLensSettings>(loadInitialSettings);
   const [backendHealth, setBackendHealth] = useState<BackendHealthResponse | null>(null);
   const [focusGraphNodeId, setFocusGraphNodeId] = useState<string | null>(null);
@@ -178,6 +209,30 @@ export default function App() {
     }
   }, [settings]);
 
+  useEffect(() => {
+    let isCurrent = true;
+    RepoLensApiService.listRepositories(settings.apiBaseUrl)
+      .then((repositories) => {
+        if (!isCurrent) return;
+        setBackendRepositories(repositories);
+        setRepositoryListError(null);
+        if (repositories.length > 0) {
+          setActiveRepo((current) =>
+            current.isDemo ? mapBackendRepository(repositories[0]) : current
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        if (!isCurrent) return;
+        setRepositoryListError(
+          error instanceof Error ? error.message : 'Repository listing failed.'
+        );
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [settings.apiBaseUrl]);
+
   const handleTogglePalette = useCallback(() => {
     setIsPaletteOpen((prev) => !prev);
   }, []);
@@ -247,6 +302,21 @@ export default function App() {
     }));
   }, []);
 
+  const handleSelectBackendRepository = useCallback((repository: BackendRepository) => {
+    setActiveRepo(mapBackendRepository(repository));
+    setAnalysisSummaryNote('Repository metadata and indexed files are loaded from the backend.');
+    setJobState((current) => ({
+      ...current,
+      job_id: 'backend-indexed-repository',
+      status: 'ready',
+      current_stage: 'Backend indexed repository selected',
+      progress_pct: 100,
+      commit_sha: repository.commit_sha || 'unknown',
+      error: null,
+    }));
+    setIsTargetModalOpen(false);
+  }, []);
+
   const handleRunAnalysis = useCallback(
     async (
       rawOrNormalizedUrl: string,
@@ -254,6 +324,11 @@ export default function App() {
       refType: RefTargetType = 'branch',
       options?: { accessToken?: string; simulateError?: PipelineErrorCode }
     ) => {
+      if (!options?.simulateError) {
+        showToast('Repository analysis is demo-only; ingestion is not available in the shared backend.');
+        return;
+      }
+
       clearJobTimers();
       const cleanRef = refValue.trim() || 'main';
       const jobId = `job_${Math.random().toString(16).slice(2, 10)}`;
@@ -361,15 +436,7 @@ export default function App() {
       jobTimersRef.current.push(t1, t2);
 
       const [backendResp] = await Promise.all([
-        RepoLensApiService.submitRepositoryAnalysis(
-          {
-            github_url: normalizedUrl,
-            ref_type: refType,
-            ref_value: cleanRef,
-            access_token: options?.accessToken,
-          },
-          settings.apiBaseUrl
-        ),
+        RepoLensApiService.repositoryAnalysisUnavailable(),
         new Promise((resolve) => window.setTimeout(resolve, 620)),
       ]);
 
@@ -475,7 +542,7 @@ export default function App() {
 
       setIsAnalyzing(false);
     },
-    [clearJobTimers, settings.apiBaseUrl]
+    [clearJobTimers, showToast]
   );
 
   const handleRefDropdownChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -1034,6 +1101,7 @@ export default function App() {
                     <div className="p-7 sm:p-10 lg:p-12 h-full flex flex-col min-w-0">
                       <RepositoryAnalysisView
                         activeRepo={activeRepo}
+                        apiBaseUrl={settings.apiBaseUrl}
                         isAnalyzing={isAnalyzing}
                         analysisSummaryNote={analysisSummaryNote}
                         onOpenTargetModal={() => setIsTargetModalOpen(true)}
@@ -1046,6 +1114,7 @@ export default function App() {
                     <div className="h-full flex-1 flex flex-col min-w-0">
                       <ArchitectureExplorerView
                         activeRepo={activeRepo}
+                        apiBaseUrl={settings.apiBaseUrl}
                         isAnalyzing={isAnalyzing}
                         closeInspectorSignal={closeInspectorSignal}
                         openInspectorSignal={openInspectorSignal}
@@ -1062,8 +1131,6 @@ export default function App() {
                       <AiAssistantView
                         activeRepo={activeRepo}
                         apiBaseUrl={settings.apiBaseUrl}
-                        hybridAlpha={settings.hybridAlpha}
-                        graphHopDepth={settings.graphHopDepth}
                         isFocusMode={isFocusMode}
                         prefilledPrompt={prefilledAssistantPrompt}
                         onClearPrefilledPrompt={() => setPrefilledAssistantPrompt(null)}
@@ -1100,6 +1167,9 @@ export default function App() {
         activeRepo={activeRepo}
         jobState={jobState}
         isAnalyzing={isAnalyzing}
+        backendRepositories={backendRepositories}
+        repositoryListError={repositoryListError}
+        onSelectBackendRepository={handleSelectBackendRepository}
         onClose={() => setIsTargetModalOpen(false)}
         onOpenUploadZip={() => setIsUploadModalOpen(true)}
         onRunAnalysis={handleRunAnalysis}
@@ -1107,27 +1177,9 @@ export default function App() {
 
       <UploadZipModal
         isOpen={isUploadModalOpen}
-        apiBaseUrl={settings.apiBaseUrl}
         initialDroppedFile={droppedArchiveFile}
         onClearInitialFile={() => setDroppedArchiveFile(null)}
         onClose={() => setIsUploadModalOpen(false)}
-        onUploadComplete={(repository, summaryNote) => {
-          const fullSha =
-            repository.fullCommitSha ||
-            `${repository.commitSha}e2b4d8173e81a4c2f90e5b12d3c47a10`.slice(0, 40);
-          setActiveRepo({ ...repository, fullCommitSha: fullSha });
-          setAnalysisSummaryNote(summaryNote);
-          setJobState({
-            job_id: `job_zip_${repository.commitSha}`,
-            status: 'ready',
-            current_stage: 'Archive AST Indexed',
-            progress_pct: 100,
-            commit_sha: fullSha,
-            started_at: 'Just now',
-            error: null,
-          });
-          showToast(summaryNote);
-        }}
       />
 
       <CommandPalette

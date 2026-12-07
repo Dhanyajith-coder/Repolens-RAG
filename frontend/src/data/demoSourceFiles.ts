@@ -210,47 +210,17 @@ def verify_jwt(
     )`,
   },
   'src/api/routes.py': {
-    language: 'python',
-    content: `"""FastAPI route handlers for RepoLens 73-step analysis pipeline."""
-from fastapi import APIRouter, Depends, HTTPException
+    language: 'text',
+    content: `Shared backend routes connected by the frontend:
 
-from src.api.schemas import AnalyzeRepoRequest, AssistantQueryRequest, JobStatusResponse
-from src.auth.login import AuthContext, verify_jwt
-from src.ingestion.git_loader import validate_github_url
+GET /health
+GET /api/repos
+GET /api/repos/{repo_id}/files
+GET /api/repos/{repo_id}/file?path=...
+GET /api/repos/{repo_id}/graph
+POST /api/chat
 
-router = APIRouter(prefix="/api/v1")
-
-
-@router.post("/repositories/analyze", response_model=JobStatusResponse)
-async def analyze_repository(
-    payload: AnalyzeRepoRequest,
-    auth: AuthContext = Depends(verify_jwt),
-) -> JobStatusResponse:
-    """Validate GitHub HTTPS URL, enqueue sandbox clone, and return job_id."""
-    if not validate_github_url(payload.github_url):
-        raise HTTPException(status_code=400, detail="SSRF / Invalid Protocol Blocked")
-
-    return JobStatusResponse(
-        job_id="job_84f91c2a",
-        status="indexing",
-        current_stage="Tree-sitter AST Parsing",
-        commit_sha="a84f91c9e2b4d8173e81a4c2f90e5b12d3c47a10",
-    )
-
-
-@router.get("/repositories/{repo_id}/graph")
-async def get_dependency_graph(repo_id: str, auth: AuthContext = Depends(verify_jwt)):
-    """Return NetworkX GraphNode and GraphEdge payloads with confidence labels."""
-    return {"repo_id": repo_id, "nodes": [], "edges": [], "approximate_calls": True}
-
-
-@router.post("/assistant/query")
-async def ask_assistant(
-    payload: AssistantQueryRequest,
-    auth: AuthContext = Depends(verify_jwt),
-):
-    """Stream grounded Graph-Assisted RAG answer with structured chunk citations."""
-    return {"repo_id": payload.repo_id, "citations": [], "is_streaming": True}`,
+Repository analysis, ZIP upload, and history are not implemented.`,
   },
   'src/ingestion/ast_parser.py': {
     language: 'python',

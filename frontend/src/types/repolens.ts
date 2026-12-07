@@ -32,7 +32,7 @@ export interface RepositoryTarget {
   commit_sha: string;
   file_count: number;
   symbol_count: number;
-  health_score: number;
+  health_score: number | null;
 }
 
 export interface RepositoryInfo {
@@ -45,7 +45,7 @@ export interface RepositoryInfo {
   commitSha: string;
   fullCommitSha?: string;
   lastIndexed: string;
-  healthScore: number;
+  healthScore: number | null;
   totalFiles: number;
   totalSymbols: number;
   totalDependencies: number;
