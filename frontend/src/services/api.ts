@@ -102,8 +102,8 @@ export interface BackendChatCitation {
   chunk_id?: string;
   file_path: string;
   symbol_name?: string;
-  start_line?: number;
-  end_line?: number;
+  start_line?: number | null;
+  end_line?: number | null;
   excerpt?: string;
 }
 
@@ -139,10 +139,22 @@ export function normalizeChatResponse(payload: {
     conversation_id: payload.conversation_id,
     citations: (payload.citations || []).map((citation) => {
       const citationId = citation.citation_id || '';
+      const startLine = citation.start_line;
+      const endLine = citation.end_line;
+      const lineRange =
+        typeof startLine === 'number' &&
+        Number.isInteger(startLine) &&
+        startLine > 0 &&
+        typeof endLine === 'number' &&
+        Number.isInteger(endLine) &&
+        endLine >= startLine
+          ? [startLine, endLine] as [number, number]
+          : null;
+
       return {
         chunk_id: citation.chunk_id || citationId,
         file_path: citation.file_path,
-        line_range: [citation.start_line || 1, citation.end_line || citation.start_line || 1],
+        line_range: lineRange,
         status: payload.validation?.valid === true && referencedIds.has(citationId)
           ? 'valid'
           : 'unverified',

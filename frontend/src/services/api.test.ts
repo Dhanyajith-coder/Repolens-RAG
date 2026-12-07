@@ -98,10 +98,44 @@ test('service requests use the shared backend paths and chat response contract',
 test('chat citations remain unverified when validation does not reference them', () => {
   const response = normalizeChatResponse({
     answer: 'No citation tag in the answer.',
-    citations: [{ citation_id: 'C1', file_path: 'src/main.py', start_line: 4, end_line: 8 }],
+    citations: [{ citation_id: 'C1', file_path: 'src/main.py', start_line: 17, end_line: 28 }],
     validation: { valid: true, referenced: [] },
   });
 
   assert.equal(response.citations[0].status, 'unverified');
-  assert.deepEqual(response.citations[0].line_range, [4, 8]);
+  assert.deepEqual(response.citations[0].line_range, [17, 28]);
+});
+
+test('chat citations keep missing, null, and zero line ranges unavailable', () => {
+  const response = normalizeChatResponse({
+    answer: 'Answer.',
+    citations: [
+      { citation_id: 'C1', file_path: 'src/missing.py' },
+      { citation_id: 'C2', file_path: 'src/null.py', start_line: null, end_line: null },
+      { citation_id: 'C3', file_path: 'src/zero.py', start_line: 0, end_line: 0 },
+      { citation_id: 'C4', file_path: 'src/partial.py', start_line: 17, end_line: null },
+    ],
+  });
+
+  assert.deepEqual(
+    response.citations.map((citation) => citation.line_range),
+    [null, null, null, null]
+  );
+  assert.equal(response.citations.some((citation) => citation.line_range?.includes(1)), false);
+});
+
+test('chat citations reject reversed and fractional line ranges', () => {
+  const response = normalizeChatResponse({
+    answer: 'Answer.',
+    citations: [
+      { citation_id: 'C1', file_path: 'src/reversed.py', start_line: 8, end_line: 4 },
+      { citation_id: 'C2', file_path: 'src/fractional-start.py', start_line: 1.5, end_line: 4 },
+      { citation_id: 'C3', file_path: 'src/fractional-end.py', start_line: 1, end_line: 4.5 },
+    ],
+  });
+
+  assert.deepEqual(
+    response.citations.map((citation) => citation.line_range),
+    [null, null, null]
+  );
 });

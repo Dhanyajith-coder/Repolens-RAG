@@ -380,7 +380,7 @@ export const RepositoryAnalysisView: React.FC<RepositoryAnalysisViewProps> = ({
   const [selectedFileCitation, setSelectedFileCitation] = useState<{
     chunk_id: string;
     file_path: string;
-    line_range: [number, number];
+    line_range: [number, number] | null;
     status: 'unverified';
   } | null>(null);
 
@@ -509,8 +509,10 @@ export const RepositoryAnalysisView: React.FC<RepositoryAnalysisViewProps> = ({
       </header>
 
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-        Analysis metrics and dependency-risk summaries are demo-only; the shared backend does
-        not implement repository analysis. The indexed file list below is live backend data.
+        <strong>Demo-only:</strong> repository health scores, AST coverage, module risk scores,
+        and cycle summaries are not provided by the shared backend. Indexed files, chunk and
+        symbol counts, chat, and the architecture graph use live backend data; repository
+        ingestion is unavailable.
       </div>
 
       <section
@@ -546,7 +548,7 @@ export const RepositoryAnalysisView: React.FC<RepositoryAnalysisViewProps> = ({
                   setSelectedFileCitation({
                     chunk_id: file.file_path,
                     file_path: file.file_path,
-                    line_range: [1, 1],
+                    line_range: null,
                     status: 'unverified',
                   })
                 }

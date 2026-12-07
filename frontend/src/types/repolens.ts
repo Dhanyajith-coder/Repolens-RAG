@@ -189,7 +189,7 @@ export type CitationStatus = 'valid' | 'unverified' | 'invalid';
 export interface StructuredCitation {
   chunk_id: string;
   file_path: string;
-  line_range: [number, number];
+  line_range: [number, number] | null;
   status: CitationStatus;
   symbol?: string;
   node_id?: string;

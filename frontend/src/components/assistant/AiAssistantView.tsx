@@ -262,7 +262,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                               Unsupported Claim Warning
                             </span>
                             <p className="mt-0.5 text-red-800">
-                              One or more citations are marked unverified or invalid. Inspect the highlighted source lines directly before acting on this claim.
+                              One or more citations are marked unverified or invalid. Inspect the source directly before acting on this claim; a citation may not have a usable line range.
                             </p>
                           </div>
                         </div>
@@ -285,7 +285,10 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                                 <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                                 <span className="font-medium text-[#0F172A]">{cit.chunk_id}</span>
                                 <span className="text-[#475569]">
-                                  {cit.file_path} L{cit.line_range[0]}–{cit.line_range[1]}
+                                  {cit.file_path}
+                                  {cit.line_range
+                                    ? ` L${cit.line_range[0]}–${cit.line_range[1]}`
+                                    : ' · line range unavailable'}
                                 </span>
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-[9px] uppercase tracking-[0.12em] inline-flex items-center gap-1 border ${getCitationStatusStyle(

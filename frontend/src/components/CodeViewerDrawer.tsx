@@ -21,6 +21,33 @@ interface CodeViewerDrawerProps {
   onInspectInGraph?: (nodeId: string) => void;
 }
 
+export function getValidCitationLineRange(
+  lineRange: [number, number] | null | undefined,
+  sourceContent: string | null
+): [number, number] | null {
+  if (
+    sourceContent === null ||
+    !Array.isArray(lineRange) ||
+    lineRange.length !== 2
+  ) {
+    return null;
+  }
+
+  const [startLine, endLine] = lineRange;
+  const sourceLineCount =
+    sourceContent.length === 0
+      ? 0
+      : sourceContent.split(/\r?\n/).length - (/\r?\n$/.test(sourceContent) ? 1 : 0);
+
+  return Number.isInteger(startLine) &&
+    startLine > 0 &&
+    Number.isInteger(endLine) &&
+    endLine >= startLine &&
+    endLine <= sourceLineCount
+    ? lineRange
+    : null;
+}
+
 export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
   citation,
   repoId,
@@ -30,20 +57,34 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
   onInspectInGraph,
 }) => {
   const firstHighlightedLineRef = useRef<HTMLDivElement>(null);
-  const [sourceContent, setSourceContent] = useState<string | null>(null);
+  const [loadedSource, setLoadedSource] = useState<{
+    repoId: string;
+    filePath: string;
+    content: string;
+  } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [startLine, endLine] = citation ? citation.line_range : [1, 1];
+  const sourceContent =
+    loadedSource?.repoId === repoId && loadedSource.filePath === citation?.file_path
+      ? loadedSource.content
+      : null;
+  const validLineRange = getValidCitationLineRange(citation?.line_range, sourceContent);
 
   useEffect(() => {
     if (!citation) return;
     let isCurrent = true;
-    setSourceContent(null);
+    setLoadedSource(null);
     setLoadError(null);
     setIsLoading(true);
     RepoLensApiService.fetchRepositoryFile(repoId, citation.file_path, apiBaseUrl)
       .then((response) => {
-        if (isCurrent) setSourceContent(response.content);
+        if (isCurrent) {
+          setLoadedSource({
+            repoId,
+            filePath: citation.file_path,
+            content: response.content,
+          });
+        }
       })
       .catch((error: unknown) => {
         if (isCurrent) {
@@ -122,7 +163,12 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
               </div>
 
               <div className="text-[11px] font-mono text-[#475569]">
-                Highlighted Lines {startLine}–{endLine} · Commit {commitSha.slice(0, 12)} ·{' '}
+                {validLineRange
+                  ? `Highlighted Lines ${validLineRange[0]}–${validLineRange[1]}`
+                  : sourceContent === null && !loadError
+                    ? 'Checking line range…'
+                    : 'Line range unavailable'}{' '}
+                · Commit {commitSha.slice(0, 12)} ·{' '}
                 {language}
                 {(redactedSource?.redactedCount || 0) > 0 && (
                   <span className="ml-2 text-red-600 font-medium">
@@ -147,8 +193,8 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
             <div className="px-6 py-3 bg-red-50 text-red-900 border-b border-red-200 text-xs flex items-center gap-2 shrink-0">
               <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
               <span>
-                Citation marked <strong className="font-mono uppercase">{citation.status}</strong>:
-                verify exact symbol binding directly in source lines below.
+                <strong className="font-mono uppercase">{citation.status}</strong>{' '}
+                Verify the source directly before relying on it.
               </span>
             </div>
           )}
@@ -163,8 +209,11 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
               ) : (
                 lines.map((lineText, idx) => {
                 const lineNumber = idx + 1;
-                const isHighlighted = lineNumber >= startLine && lineNumber <= endLine;
-                const isFirstHighlight = lineNumber === startLine;
+                const isHighlighted = validLineRange !== null &&
+                  lineNumber >= validLineRange[0] &&
+                  lineNumber <= validLineRange[1];
+                const isFirstHighlight = validLineRange !== null &&
+                  lineNumber === validLineRange[0];
 
                 return (
                   <div
