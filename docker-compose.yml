@@ -1,0 +1,25 @@
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: repolens-backend
+    ports:
+      - "8000:8000"
+    environment:
+      REPOLENS_ENV: development
+      LOG_LEVEL: INFO
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: qwen2.5-coder:1.5b
+      OLLAMA_TEMPERATURE: "0.1"
+      OLLAMA_TIMEOUT_SECONDS: "60"
+      ENABLE_RERANKER: "true"
+      DEFAULT_TOP_K: "5"
+      DEFAULT_TOKEN_BUDGET: "2500"
+      CACHE_TTL_SECONDS: "300"
+    volumes:
+      - ./backend/chroma_db:/app/chroma_db
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

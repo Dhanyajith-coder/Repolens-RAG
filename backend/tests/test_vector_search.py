@@ -1,0 +1,78 @@
+import json
+
+from app.config import settings
+from app.retrieval.vector_search import create_vector_database, vector_search
+
+
+def test_vector_search(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "chroma_persist_dir", tmp_path)
+    create_vector_database(force_refresh=True)
+    results = vector_search(
+        "How does the login function authenticate a user?",
+        repo_id="repo_123",
+    )
+
+    assert len(results) > 0
+    assert all(r["metadata"]["repo_id"] == "repo_123" for r in results)
+    assert "chunk_id" in results[0]["metadata"]
+    assert "start_line" in results[0]["metadata"]
+
+
+def test_vector_database_removes_chunks_not_in_selected_dataset(
+    tmp_path,
+    monkeypatch,
+):
+    first_dir = tmp_path / "first"
+    selected_dir = tmp_path / "selected"
+    first_dir.mkdir()
+    selected_dir.mkdir()
+
+    def chunk(chunk_id):
+        return {
+            "chunk_id": chunk_id,
+            "repo_id": "repo_123",
+            "file_path": f"src/{chunk_id}.py",
+            "content": f"content for {chunk_id}",
+        }
+
+    for data_dir, chunks in (
+        (first_dir, [chunk("first-chunk")]),
+        (selected_dir, [chunk("active-chunk"), chunk("new-chunk")]),
+    ):
+        (data_dir / "chunks.jsonl").write_text(
+            "".join(json.dumps(item) + "\n" for item in chunks),
+            encoding="utf-8",
+        )
+        (data_dir / "symbols.jsonl").write_text("", encoding="utf-8")
+        (data_dir / "relationships.jsonl").write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(settings, "data_dir", selected_dir)
+
+    class FakeVectorDatabase:
+        def __init__(self):
+            self.deleted_ids = []
+            self.added_ids = []
+
+        def get(self, include):
+            return {"ids": ["active-chunk", "stale-chunk"]}
+
+        def delete(self, ids):
+            self.deleted_ids.extend(ids)
+
+        def add_texts(self, texts, metadatas, ids):
+            self.added_ids.extend(ids)
+
+    vector_database = FakeVectorDatabase()
+    monkeypatch.setattr(
+        "app.retrieval.vector_search.get_embeddings",
+        lambda: object(),
+    )
+    monkeypatch.setattr(
+        "app.retrieval.vector_search.Chroma",
+        lambda **kwargs: vector_database,
+    )
+
+    create_vector_database()
+
+    assert vector_database.deleted_ids == ["stale-chunk"]
+    assert vector_database.added_ids == ["new-chunk"]
