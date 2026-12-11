@@ -15,6 +15,25 @@ class FakeLLM:
             yield part
 
 
+class ScriptedLLM:
+    def __init__(self, answers=None, stream_answers=None):
+        self.answers = list(answers or [])
+        self.stream_answers = list(stream_answers or [])
+        self.generate_messages = []
+        self.stream_messages = []
+
+    def generate(self, messages):
+        self.generate_messages.append(messages)
+        return self.answers.pop(0)
+
+    async def astream(self, messages):
+        self.stream_messages.append(messages)
+        answer = self.stream_answers.pop(0)
+        midpoint = max(1, len(answer) // 2)
+        yield answer[:midpoint]
+        yield answer[midpoint:]
+
+
 def _fake_search(query, limit=5, repo_id=None):
     return [
         {
@@ -34,6 +53,14 @@ def _fake_rerank(query, results, limit=5):
     return results[:limit]
 
 
+def _pipeline_with_llm(llm):
+    return RagPipeline(
+        llm=llm,
+        search_fn=_fake_search,
+        rerank_fn=_fake_rerank,
+    )
+
+
 def test_rag_pipeline_answer():
     pipeline = RagPipeline(
         llm=FakeLLM(),
@@ -47,6 +74,94 @@ def test_rag_pipeline_answer():
     assert len(result["citations"]) == 1
     assert result["validation"]["valid"] is True
     assert result["budget"]["chunks_selected"] == 1
+
+
+def test_valid_initial_answer_does_not_retry():
+    llm = ScriptedLLM(answers=["Login uses authenticate [C1]."])
+    result = _pipeline_with_llm(llm).answer(
+        "How does login work?",
+        repo_id="repo_123",
+        use_graph=False,
+    )
+
+    assert result["validation"]["valid"] is True
+    assert result["validation"]["referenced"] == ["C1"]
+    assert len(llm.generate_messages) == 1
+
+
+def test_missing_citations_retry_once_with_context_and_citation_map():
+    llm = ScriptedLLM(
+        answers=[
+            "Login calls authenticate.",
+            "Login calls authenticate [C1].",
+        ]
+    )
+    result = _pipeline_with_llm(llm).answer(
+        "How does login work?",
+        repo_id="repo_123",
+        use_graph=False,
+    )
+
+    assert result["answer"] == "Login calls authenticate [C1]."
+    assert result["validation"]["valid"] is True
+    assert result["validation"]["referenced"] == ["C1"]
+    assert len(llm.generate_messages) == 2
+    retry_prompt = "\n".join(
+        str(message.content) for message in llm.generate_messages[1]
+    )
+    assert "[C1] src/auth.py:1-8" in retry_prompt
+    assert "Retrieved context" in retry_prompt
+    assert "authenticate(username, password)" in retry_prompt
+    assert "Do not invent citation IDs, file paths, or line numbers." in retry_prompt
+    assert "context does not support a claim" in retry_prompt
+
+
+def test_both_attempts_without_citations_return_validator_warning_once():
+    llm = ScriptedLLM(
+        answers=[
+            "Login calls authenticate.",
+            "Login calls authenticate again.",
+            "This third answer must not be used.",
+        ]
+    )
+    result = _pipeline_with_llm(llm).answer(
+        "How does login work?",
+        repo_id="repo_123",
+        use_graph=False,
+    )
+
+    assert result["answer"] == "Login calls authenticate again."
+    assert result["validation"]["valid"] is True
+    assert result["validation"]["referenced"] == []
+    assert result["validation"]["issues"] == [
+        {
+            "severity": "warning",
+            "type": "no_citations",
+            "detail": "The answer did not reference any retrieved citation ids.",
+        }
+    ]
+    assert len(llm.generate_messages) == 2
+
+
+def test_retry_with_unknown_citation_id_remains_invalid():
+    llm = ScriptedLLM(
+        answers=[
+            "Login calls authenticate.",
+            "Login calls authenticate [C99].",
+        ]
+    )
+    result = _pipeline_with_llm(llm).answer(
+        "How does login work?",
+        repo_id="repo_123",
+        use_graph=False,
+    )
+
+    assert result["answer"] == "Login calls authenticate [C99]."
+    assert result["validation"]["valid"] is False
+    assert result["validation"]["referenced"] == ["C99"]
+    assert result["validation"]["issues"][0]["type"] == "unknown_citation"
+    assert result["citations"][0]["citation_id"] == "C1"
+    assert len(llm.generate_messages) == 2
 
 
 def test_rag_pipeline_empty_search_skips_llm():
@@ -73,6 +188,26 @@ def test_rag_pipeline_stream_tokens():
 
     tokens = asyncio.run(collect())
     assert "".join(tokens) == "Login calls authenticate [C1]."
+
+
+def test_rag_pipeline_stream_retries_and_emits_only_the_validated_answer():
+    initial = "Login calls authenticate."
+    retry = "Login calls authenticate [C1]."
+    llm = ScriptedLLM(stream_answers=[initial, retry])
+    pipeline = _pipeline_with_llm(llm)
+    prepared = pipeline.prepare(
+        "How does login work?",
+        repo_id="repo_123",
+        use_graph=False,
+    )
+
+    async def collect():
+        return [token async for token in pipeline.stream_tokens(prepared)]
+
+    tokens = asyncio.run(collect())
+
+    assert "".join(tokens) == retry
+    assert len(llm.stream_messages) == 2
 
 
 def test_rag_pipeline_unknown_repo():

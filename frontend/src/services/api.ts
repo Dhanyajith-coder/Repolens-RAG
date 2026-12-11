@@ -1,6 +1,7 @@
 import {
   PipelineStage,
   PipelineErrorState,
+  CitationValidation,
   RepositoryInfo,
   StructuredCitation,
 } from '../types/repolens';
@@ -53,8 +54,15 @@ export interface BackendRepositoryFile {
 export interface BackendFileContent {
   repo_id: string;
   file_path: string;
-  total_lines: number;
+  source_available: boolean;
+  total_lines: number | null;
   content: string;
+  chunks: {
+    chunk_id: string;
+    start_line: number;
+    end_line: number;
+    content: string;
+  }[];
 }
 
 export interface BackendGraphResponse {
@@ -110,6 +118,7 @@ export interface BackendChatCitation {
 export interface RagQueryResponse {
   answer: string;
   citations: StructuredCitation[];
+  validation?: CitationValidation;
   conversation_id?: string;
 }
 
@@ -126,17 +135,18 @@ export function buildApiUrl(baseUrl: string, endpointPath: string): string {
 export function normalizeChatResponse(payload: {
   answer: string;
   citations?: BackendChatCitation[];
-  validation?: {
-    valid?: boolean;
-    referenced?: string[];
-  };
+  validation?: CitationValidation;
   conversation_id?: string;
 }): RagQueryResponse {
   const referencedIds = new Set(payload.validation?.referenced || []);
+  const hasValidationResult =
+    typeof payload.validation?.valid === 'boolean' &&
+    Array.isArray(payload.validation.referenced);
 
   return {
     answer: payload.answer,
     conversation_id: payload.conversation_id,
+    validation: payload.validation,
     citations: (payload.citations || []).map((citation) => {
       const citationId = citation.citation_id || '';
       const startLine = citation.start_line;
@@ -151,13 +161,19 @@ export function normalizeChatResponse(payload: {
           ? [startLine, endLine] as [number, number]
           : null;
 
+      const status = !hasValidationResult
+        ? 'unverified'
+        : !referencedIds.has(citationId)
+          ? 'unreferenced'
+          : payload.validation?.valid
+            ? 'valid'
+            : 'invalid';
+
       return {
         chunk_id: citation.chunk_id || citationId,
         file_path: citation.file_path,
         line_range: lineRange,
-        status: payload.validation?.valid === true && referencedIds.has(citationId)
-          ? 'valid'
-          : 'unverified',
+        status,
         symbol: citation.symbol_name || undefined,
       };
     }),
@@ -395,7 +411,7 @@ export const RepoLensApiService = {
       const response = await requestWithTimeout<{
         answer: string;
         citations?: BackendChatCitation[];
-        validation?: { valid?: boolean; referenced?: string[] };
+        validation?: CitationValidation;
         conversation_id?: string;
       }>(
         buildApiUrl(baseUrl, '/api/chat'),

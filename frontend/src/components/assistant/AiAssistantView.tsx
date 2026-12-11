@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CheckCircle2,
   ChevronDown,
+  Circle,
   Code2,
   FileCode2,
   Loader2,
@@ -28,7 +29,9 @@ interface AiAssistantViewProps {
 
 function getCitationStatusStyle(status: StructuredCitation['status']): string {
   if (status === 'valid') return 'border-emerald-200 bg-emerald-50 text-emerald-700';
-  return 'border-red-200 bg-red-50 text-red-700';
+  if (status === 'invalid') return 'border-red-200 bg-red-50 text-red-700';
+  if (status === 'unreferenced') return 'border-slate-200 bg-slate-50 text-slate-600';
+  return 'border-amber-200 bg-amber-50 text-amber-800';
 }
 
 export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
@@ -128,6 +131,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         content: responseData.answer,
         citations: responseData.citations,
+        validation: responseData.validation,
         is_streaming: false,
         isDemoPreview: false,
       },
@@ -185,9 +189,17 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
               {messages.map((msg) => {
               const isUser = msg.role === 'user';
               const hasCitations = msg.citations && msg.citations.length > 0;
-              const hasUnverifiedOrInvalid = msg.citations?.some(
-                (c) => c.status === 'unverified' || c.status === 'invalid'
+              const hasInvalidCitation = msg.citations?.some(
+                (c) => c.status === 'invalid'
               );
+              const hasNoCitationsWarning = msg.validation?.issues?.some(
+                (issue) => issue.type === 'no_citations'
+              );
+              const hasValidationError = msg.validation?.issues?.some(
+                (issue) => issue.severity === 'error'
+              );
+              const showCitationWarning =
+                hasInvalidCitation || hasNoCitationsWarning || hasValidationError;
               const hasContext = Boolean(
                 msg.codeSnippet ||
                   (msg.referencedSymbols && msg.referencedSymbols.length > 0)
@@ -250,8 +262,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                         </div>
                       )}
 
-                      {/* Unsupported Claim Warning for Invalid/Unverified Citations */}
-                      {!msg.is_streaming && hasUnverifiedOrInvalid && (
+                      {!msg.is_streaming && showCitationWarning && (
                         <div
                           role="status"
                           className="rounded-xl px-4 py-3 bg-red-50 border border-red-200 text-red-900 text-xs flex items-start gap-2.5"
@@ -259,10 +270,12 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                           <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                           <div>
                             <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-red-700 font-semibold">
-                              Unsupported Claim Warning
+                              Citation Warning
                             </span>
                             <p className="mt-0.5 text-red-800">
-                              One or more citations are marked unverified or invalid. Inspect the source directly before acting on this claim; a citation may not have a usable line range.
+                              {hasNoCitationsWarning
+                                ? 'The answer still has no citation markers after one retry. Retrieved sources remain unreferenced; verify claims independently.'
+                                : 'One or more citations used in this answer failed validation. Inspect the source before relying on the claim.'}
                             </p>
                           </div>
                         </div>
@@ -287,7 +300,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                                 <span className="text-[#475569]">
                                   {cit.file_path}
                                   {cit.line_range
-                                    ? ` L${cit.line_range[0]}–${cit.line_range[1]}`
+                                    ? ` · recorded L${cit.line_range[0]}–${cit.line_range[1]}`
                                     : ' · line range unavailable'}
                                 </span>
                                 <span
@@ -297,8 +310,10 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                                 >
                                   {cit.status === 'valid' ? (
                                     <CheckCircle2 className="w-2.5 h-2.5" />
-                                  ) : (
+                                  ) : cit.status === 'invalid' ? (
                                     <AlertTriangle className="w-2.5 h-2.5" />
+                                  ) : (
+                                    <Circle className="w-2.5 h-2.5" />
                                   )}
                                   <span>{cit.status}</span>
                                 </span>

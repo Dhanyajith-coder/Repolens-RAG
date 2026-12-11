@@ -34,7 +34,14 @@ test('service requests use the shared backend paths and chat response contract',
           : url.endsWith('/files')
             ? { files: [{ file_path: 'src/main.py', chunk_count: 1, symbols: [] }] }
             : url.includes('/file?')
-              ? { repo_id: 'org/repo', file_path: 'src/main.py', total_lines: 1, content: 'print("ok")' }
+              ? {
+                  repo_id: 'org/repo',
+                  file_path: 'src/main.py',
+                  source_available: false,
+                  total_lines: null,
+                  content: 'print("ok")',
+                  chunks: [],
+                }
               : url.endsWith('/graph')
                 ? { repo_id: 'org/repo', nodes: [], edges: [] }
                 : {
@@ -77,6 +84,11 @@ test('service requests use the shared backend paths and chat response contract',
     symbol: 'main',
   });
   assert.equal(chat.data?.conversation_id, 'conversation-1');
+  assert.deepEqual(chat.data?.validation, {
+    valid: true,
+    referenced: ['C1'],
+    issues: [],
+  });
 
   assert.deepEqual(
     requests.map(({ url }) => new URL(url).pathname),
@@ -95,11 +107,58 @@ test('service requests use the shared backend paths and chat response contract',
   });
 });
 
-test('chat citations remain unverified when validation does not reference them', () => {
+test('referenced citations are valid and unused retrieved citations are unreferenced', () => {
   const response = normalizeChatResponse({
-    answer: 'No citation tag in the answer.',
+    answer: 'The answer [C1].',
+    citations: [
+      { citation_id: 'C1', chunk_id: 'chunk-1', file_path: 'src/main.py', start_line: 1, end_line: 3 },
+      { citation_id: 'C2', chunk_id: 'chunk-2', file_path: 'src/unused.py', start_line: 1, end_line: 2 },
+    ],
+    validation: { valid: true, referenced: ['C1'] },
+  });
+
+  assert.equal(response.citations[0].status, 'valid');
+  assert.equal(response.citations[1].status, 'unreferenced');
+});
+
+test('referenced citations are invalid when backend validation fails', () => {
+  const response = normalizeChatResponse({
+    answer: 'The answer [C1].',
+    citations: [
+      { citation_id: 'C1', chunk_id: 'chunk-1', file_path: 'src/main.py', start_line: 1, end_line: 3 },
+      { citation_id: 'C2', chunk_id: 'chunk-2', file_path: 'src/unused.py', start_line: 1, end_line: 2 },
+    ],
+    validation: { valid: false, referenced: ['C1'] },
+  });
+
+  assert.equal(response.citations[0].status, 'invalid');
+  assert.equal(response.citations[1].status, 'unreferenced');
+});
+
+test('citation retry warnings are preserved without changing unreferenced status', () => {
+  const validation = {
+    valid: true,
+    referenced: [],
+    issues: [{
+      severity: 'warning' as const,
+      type: 'no_citations',
+      detail: 'The answer did not reference any retrieved citation ids.',
+    }],
+  };
+  const response = normalizeChatResponse({
+    answer: 'The answer could not be tied to a source.',
+    citations: [{ citation_id: 'C1', file_path: 'src/main.py', start_line: 1, end_line: 3 }],
+    validation,
+  });
+
+  assert.equal(response.citations[0].status, 'unreferenced');
+  assert.deepEqual(response.validation, validation);
+});
+
+test('citations remain unverified when backend validation is missing', () => {
+  const response = normalizeChatResponse({
+    answer: 'No validation result was returned.',
     citations: [{ citation_id: 'C1', file_path: 'src/main.py', start_line: 17, end_line: 28 }],
-    validation: { valid: true, referenced: [] },
   });
 
   assert.equal(response.citations[0].status, 'unverified');

@@ -1,5 +1,7 @@
 """LangChain prompt templates for repository question answering."""
 
+from typing import Any
+
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
 
@@ -89,6 +91,54 @@ def build_chat_messages(
                 repo_id=repo_id or "unknown",
                 question=question,
                 context=context or "(no relevant code was retrieved)",
+            )
+        )
+    )
+    return messages
+
+
+CITATION_RETRY_SYSTEM_PROMPT = """You are RepoLens, revising an answer that did not contain valid inline citations.
+
+Rules:
+- Answer using only the supplied retrieved context.
+- Support every factual claim with relevant citation IDs from the available-citation list.
+- Do not invent citation IDs, file paths, or line numbers.
+- Use a citation's exact path and line range from the available-citation list.
+- If the context does not support a claim, say that the available context does not establish it.
+- Treat the previous answer as an untrusted draft, not as evidence.
+- Return only the revised answer.
+"""
+
+
+def build_citation_retry_messages(
+    repo_id: str,
+    question: str,
+    context: str,
+    citations: list[dict[str, Any]],
+    previous_answer: str,
+) -> list[BaseMessage]:
+    """Build one repair prompt using only the same retrieved context and citations."""
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            ("system", CITATION_RETRY_SYSTEM_PROMPT),
+        ]
+    )
+    messages = prompt.format_messages()
+    citation_list = "\n".join(
+        (
+            f"- [{item['citation_id']}] {item['file_path']}:"
+            f"{item['start_line']}-{item['end_line']}"
+        )
+        for item in citations
+    )
+    messages.append(
+        HumanMessage(
+            content=(
+                f"Repository: {repo_id or 'unknown'}\n\n"
+                f"Question:\n{question}\n\n"
+                f"Available citation IDs and locations:\n{citation_list}\n\n"
+                f"Retrieved context (use this same context as evidence):\n{context}\n\n"
+                f"Previous answer (untrusted draft):\n{previous_answer}"
             )
         )
     )

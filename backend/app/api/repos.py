@@ -66,7 +66,7 @@ def get_repository_files(repo_id: str) -> Dict[str, Any]:
 def get_file_content(
     repo_id: str, path: str = Query(..., min_length=1)
 ) -> Dict[str, Any]:
-    """Return ordered chunks and reconstructed source content for a repository file."""
+    """Return indexed chunk text without presenting it as a complete source file."""
     _require_repo(repo_id)
     normalized = path.replace("\\", "/")
     data = load_mock_data(repo_id=repo_id)
@@ -80,23 +80,13 @@ def get_file_content(
         raise FileNotFoundInRepoError(file_path=normalized, repo_id=repo_id)
 
     matching_chunks.sort(key=lambda item: (int(item.get("start_line", 0)), item["chunk_id"]))
-    max_line = max(int(c.get("end_line") or 0) for c in matching_chunks)
-
-    # Reconstruct line-indexed text for the code viewer so line numbers match citations.
-    lines: List[str] = [""] * max(max_line, 1)
-    for chunk in matching_chunks:
-        start = max(1, int(chunk.get("start_line") or 1))
-        chunk_lines = (chunk.get("content") or "").splitlines()
-        needed = start - 1 + len(chunk_lines)
-        if needed > len(lines):
-            lines.extend([""] * (needed - len(lines)))
-        for offset, text in enumerate(chunk_lines):
-            lines[start - 1 + offset] = text
+    content = "\n\n".join(chunk.get("content") or "" for chunk in matching_chunks)
 
     return {
         "repo_id": repo_id,
         "file_path": normalized,
-        "total_lines": len(lines),
-        "content": "\n".join(lines),
+        "source_available": False,
+        "total_lines": None,
+        "content": content,
         "chunks": matching_chunks,
     }

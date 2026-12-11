@@ -28,7 +28,7 @@ are in `backend/app/main.py`, `backend/app/config.py`, and
 | GET | `/api/llm/status` | Detailed Ollama/model status |
 | GET | `/api/repos` | List indexed repositories |
 | GET | `/api/repos/{repo_id:path}/files` | List a repository's files and symbols |
-| GET | `/api/repos/{repo_id:path}/file?path={file_path}` | Fetch reconstructed file content and chunks |
+| GET | `/api/repos/{repo_id:path}/file?path={file_path}` | Fetch indexed chunk excerpts and metadata |
 | POST | `/api/chat` | Ask a repository question and receive a complete answer |
 | POST | `/api/chat/stream` | Ask a repository question and receive an SSE stream |
 | GET | `/api/repos/{repo_id:path}/graph` | Fetch the full React Flow architecture graph |
@@ -165,8 +165,9 @@ Response:
 {
   "repo_id": "Dhanyajith-coder/Repolens-RAG",
   "file_path": "tests/test_symbol_extractor.py",
-  "total_lines": 197,
-  "content": "… reconstructed file text …",
+  "source_available": false,
+  "total_lines": null,
+  "content": "… indexed chunk excerpts joined with blank lines …",
   "chunks": [
     {
       "chunk_id": "chunk-id",
@@ -184,10 +185,11 @@ Response:
 }
 ```
 
-`chunks` contains matching source records, not a separately declared response
-model. The response's `content` is reconstructed from matching chunks,
-positioned according to their line numbers; `total_lines` is the resulting line
-array length.
+`chunks` contains matching indexed records, not full source files. This backend
+does not persist the original repository files, so `source_available` is
+`false` and `total_lines` is `null`. `content` joins the stored chunk text
+without padding; each chunk's recorded line range is metadata and is not
+verified against an original source file.
 
 ## Chat request model and complete answers
 
