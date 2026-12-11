@@ -243,3 +243,142 @@ Manual validation also confirmed successful keyword, vector and hybrid retrieval
 The implementation is ready for further validation against Team 1's actual indexed dataset. This report does not claim that full-dataset integration or production-scale performance has been verified.
 
 **Validation status: PASS — mock dataset and existing automated tests. Full Team 1 dataset validation: PENDING.**
+
+
+
+
+## 11. Actual Combined Dataset Validation
+
+**Validation date:** 11 December 2026  
+**Dataset:** Team 1 + Team 2 combined indexed dataset  
+**Repository:** `Dhanyajith-coder/Repolens-RAG`
+
+Unlike the earlier mock-data validation, this section records tests performed using the actual combined dataset.
+
+### 11.1 Dataset and Schema Validation
+
+| Dataset | Actual records |
+|---|---:|
+| chunks.jsonl | 762 |
+| symbols.jsonl | 681 |
+| relationships.jsonl | 2,529 |
+| ChromaDB embeddings | 762 |
+
+- Repository ID: `Dhanyajith-coder/Repolens-RAG`
+- JSONL schema validation: PASS
+- Schema errors: 0
+- Chroma collection: `repolens_chunks`
+- Embedding dimension: 384
+
+### 11.2 Graph Construction
+
+| Metric | Result |
+|---|---:|
+| Graph nodes | 681 |
+| Non-null relationship targets | 1,951 |
+| Null relationship targets | 578 |
+| Graph edges | 1,908 |
+| Duplicate source-target pairs collapsed | 43 |
+
+The graph was successfully constructed using NetworkX.
+
+**Observations:**
+- 578 relationships with null targets were skipped during graph construction.
+- 43 repeated source-target pairs were collapsed because the implementation uses a `DiGraph`, which stores one edge per source-target pair.
+- These observations should be considered when evaluating relationship completeness.
+
+### 11.3 Retrieval Validation
+
+Keyword, vector and hybrid retrieval were executed against the combined dataset.
+
+**Hybrid search query:**
+
+`How does hybrid search combine keyword search and vector search results?`
+
+Results:
+- The production implementation `backend/app/retrieval/hybrid_search.py` ranked first.
+- The implementation combines keyword and vector search using Reciprocal Rank Fusion (RRF).
+- Eight results were returned in the tested query.
+- Repository filtering returned results belonging only to `Dhanyajith-coder/Repolens-RAG`.
+
+**Retrieval observation:** Some test files also ranked highly. Retrieval execution succeeded, but relevance ranking can be improved to prioritize production implementation files over tests where appropriate.
+
+### 11.4 Graph-Assisted Retrieval
+
+Tested graph traversal using the actual `hybrid_search` symbol.
+
+- Depth 1 returned 3 related symbols.
+- Depth 2 returned 6 related symbols.
+- Invalid symbol IDs returned an empty list.
+- Depth 0 returned an empty list.
+
+Graph-assisted retrieval executed successfully.
+
+### 11.5 RAG Context Preparation
+
+Test query:
+
+`How does hybrid search combine keyword and vector search?`
+
+Results:
+
+| Metric | Result |
+|---|---:|
+| Context length | 5,149 characters |
+| Citations generated | 5 |
+| Maximum token budget | 2,500 |
+| Tokens used | 1,288 |
+| Tokens remaining | 1,212 |
+| Chunks selected | 5 |
+| Chunks dropped | 5 |
+
+The five selected chunks fitted within the configured token budget. Five additional candidates were excluded by the maximum chunk-count limit.
+
+The first citation referenced the actual hybrid search implementation.
+
+**Limitation:** The reranker was replaced with an identity/slice function for this manual run. Actual reranker quality was not validated here.
+
+### 11.6 Citation Validation
+
+Manual citation validation tests were performed.
+
+- Valid citation with a valid file path and line range: PASS.
+- Unknown citation ID: correctly detected.
+- Invalid line range: correctly detected.
+
+The citation validation function returned the expected results for both valid and invalid test cases.
+
+### 11.7 Targeted Automated Tests
+
+Command:
+
+`py -3.14 -m pytest backend/tests/test_rag_pipeline.py backend/tests/test_citations.py -v`
+
+| Metric | Result |
+|---|---:|
+| Tests collected | 10 |
+| Passed | 10 |
+| Failed | 0 |
+| Warnings | 17 |
+
+All 10 targeted tests passed. The warnings were dependency deprecation warnings.
+
+### 11.8 Actual Dataset Limitations
+
+1. Some test files appear prominently in retrieval results, indicating scope for relevance improvement.
+2. The `DiGraph` representation collapses 43 repeated source-target relationship pairs.
+3. The graph builder skips 578 relationships with null targets.
+4. The Chroma embedding dimension matches the configured model dimension, but the original embedding-model provenance was not independently verified.
+5. The actual reranker was not evaluated in the manual RAG preparation test.
+6. Full LLM answer generation against the combined dataset was not validated in this test run.
+7. These tests do not establish production-scale performance.
+
+### 11.9 Actual Dataset Conclusion
+
+The combined dataset passed JSONL schema validation and was successfully loaded for keyword, vector, hybrid, graph-assisted retrieval and RAG context preparation.
+
+Citation validation and the targeted RAG/citation automated tests also passed.
+
+However, retrieval relevance, relationship completeness, embedding provenance and full LLM answer generation require further validation.
+
+**Actual combined dataset validation status: PASS WITH OBSERVATIONS AND LIMITATIONS.**
