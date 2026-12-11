@@ -110,12 +110,29 @@ def test_repositories_and_code_viewer_endpoints():
     assert body["file_path"] == "src/auth.py"
     assert "def login" in body["content"]
     assert len(body["chunks"]) >= 1
+    assert body["source_available"] is False
+    assert body["total_lines"] is None
 
     missing = client.get(
         "/api/repos/repo_123/file",
         params={"path": "missing.py"},
     )
     assert missing.status_code == 404
+
+
+def test_code_viewer_does_not_pad_chunk_text_to_declared_line_range():
+    response = client.get(
+        "/api/repos/repo_123/file",
+        params={"path": "src/user.py"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source_available"] is False
+    assert body["total_lines"] is None
+    assert body["chunks"][0]["start_line"] == 1
+    assert body["chunks"][0]["end_line"] == 6
+    assert len(body["content"].splitlines()) == 3
 
 
 def test_graph_endpoints():

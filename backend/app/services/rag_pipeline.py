@@ -3,6 +3,8 @@
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
+from langchain_core.messages import BaseMessage
+
 from app.config import settings
 from app.errors import RepositoryNotFoundError
 from app.retrieval.data_loader import list_repositories, load_mock_data
@@ -11,6 +13,7 @@ from app.services.context_builder import build_context_with_metadata
 from app.services.llm_client import OllamaLLMClient
 from app.services.prompts import (
     build_chat_messages,
+    build_citation_retry_messages,
     build_condensation_messages,
 )
 
@@ -162,6 +165,28 @@ class RagPipeline:
             "budget": prepared.get("budget") or {},
         }
 
+    @staticmethod
+    def _has_valid_referenced_citation(payload: Dict[str, Any]) -> bool:
+        citations = payload["citations"]
+        validation = payload["validation"]
+        known_ids = {item["citation_id"] for item in citations}
+        return validation["valid"] and bool(
+            known_ids.intersection(validation["referenced"])
+        )
+
+    @staticmethod
+    def _citation_retry_messages(
+        prepared: Dict[str, Any],
+        previous_answer: str,
+    ) -> List[BaseMessage]:
+        return build_citation_retry_messages(
+            repo_id=prepared.get("repo_id", ""),
+            question=prepared.get("query", ""),
+            context=prepared.get("context", ""),
+            citations=prepared.get("citations") or [],
+            previous_answer=previous_answer,
+        )
+
     def answer(
         self,
         query: str,
@@ -192,16 +217,47 @@ class RagPipeline:
             history=history,
         )
         text = self.llm.generate(messages)
-        return self._payload(prepared, text)
+        payload = self._payload(prepared, text)
+        if self._has_valid_referenced_citation(payload):
+            return payload
+
+        retry_messages = self._citation_retry_messages(prepared, text)
+        retry_answer = self.llm.generate(retry_messages)
+        return self._payload(prepared, retry_answer)
 
     async def stream_tokens(self, prepared: Dict[str, Any]):
-        """Yield generated text fragments for an already prepared context."""
+        """Yield the validated initial answer or one citation-repair answer."""
         messages = build_chat_messages(
             prepared.get("repo_id", ""),
             prepared.get("query", ""),
             prepared.get("context", ""),
             history=prepared.get("history"),
         )
-        async for token in self.llm.astream(messages):
-            if token:
+        initial_tokens = []
+        try:
+            async for token in self.llm.astream(messages):
+                if token:
+                    initial_tokens.append(token)
+        except Exception:
+            for token in initial_tokens:
                 yield token
+            raise
+
+        initial_answer = "".join(initial_tokens)
+        payload = self._payload(prepared, initial_answer)
+        if self._has_valid_referenced_citation(payload):
+            final_tokens = initial_tokens
+        else:
+            retry_messages = self._citation_retry_messages(prepared, initial_answer)
+            final_tokens = []
+            try:
+                async for token in self.llm.astream(retry_messages):
+                    if token:
+                        final_tokens.append(token)
+            except Exception:
+                for token in final_tokens:
+                    yield token
+                raise
+
+        for token in final_tokens:
+            yield token

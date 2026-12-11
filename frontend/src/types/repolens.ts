@@ -181,7 +181,7 @@ export interface FileTreeNode {
   children?: FileTreeNode[];
 }
 
-export type CitationStatus = 'valid' | 'unverified' | 'invalid';
+export type CitationStatus = 'valid' | 'unreferenced' | 'unverified' | 'invalid';
 
 /**
  * Structured Citation contract (Steps 48, 49, 52, 61, 62)
@@ -193,6 +193,18 @@ export interface StructuredCitation {
   status: CitationStatus;
   symbol?: string;
   node_id?: string;
+}
+
+export interface CitationValidationIssue {
+  severity: 'error' | 'warning';
+  type: string;
+  detail: string;
+}
+
+export interface CitationValidation {
+  valid?: boolean;
+  referenced?: string[];
+  issues?: CitationValidationIssue[];
 }
 
 export interface RagCitation {
@@ -211,6 +223,7 @@ export interface ChatMessage {
   timestamp?: string;
   content: string;
   citations: StructuredCitation[];
+  validation?: CitationValidation;
   is_streaming: boolean;
   sections?: {
     heading: string;
