@@ -284,7 +284,8 @@ The graph was successfully constructed using NetworkX.
 
 **Observations:**
 - 578 relationships with null targets were skipped during graph construction.
-- 43 repeated source-target pairs were collapsed because the implementation uses a `DiGraph`, which stores one edge per source-target pair.
+- 43 repeated source-target pairs were identified. Analysis of the original relationship records confirmed that all 43 pairs contained two different relationship types: `calls` and `references`. No repeated pairs contained duplicate relationships of the same type.
+- These 43 pairs were collapsed into single edges because the graph uses NetworkX `DiGraph`, which stores one edge per source-target pair. Therefore, the graph representation does not preserve these as separate edges for each relationship type.
 - These observations should be considered when evaluating relationship completeness.
 
 ### 11.3 Retrieval Validation
@@ -333,15 +334,14 @@ Results:
 | Chunks dropped | 5 |
 
 The five selected chunks fitted within the configured token budget. Five additional candidates were excluded by the maximum chunk-count limit.
+The configured maximum chunk count (`max_chunks`) was 5.
 
 The first citation referenced the actual hybrid search implementation.
 
-**Limitation:** The reranker was replaced with an identity/slice function for this manual run. Actual reranker quality was not validated here.
-
+**Validation scope:** Context preparation, including chunk selection, context formatting and token-budget accounting, was validated against the combined dataset. However, the actual reranker was replaced with an identity/slice function (`results[:limit]`) for this manual run. Therefore, actual reranker ranking behaviour and quality were not validated against the combined dataset.
 ### 11.6 Citation Validation
 
-Manual citation validation tests were performed.
-
+Manual citation validation tests were performed to check citation metadata, including citation IDs, file paths and line-range validity. The cited line ranges were not independently verified against the original source files.
 - Valid citation with a valid file path and line range: PASS.
 - Unknown citation ID: correctly detected.
 - Invalid line range: correctly detected.
