@@ -16,8 +16,7 @@ The existing backend implementation was inspected and tested.
 - API tests passed.
 - No reproducible application-code failures were identified during the validation performed.
 
-**Important:** Results currently apply to the mock dataset available in this repository. Validation against Team 1's full indexed dataset remains pending.
-
+Validation against Team 1's combined indexed dataset has been completed. The results, observations, and limitations of this validation are documented in Section 11.
 ## 2. Dataset Inspection
 
 The available files are located in `backend/data/`.
