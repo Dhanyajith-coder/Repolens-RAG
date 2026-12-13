@@ -1,4 +1,4 @@
-﻿# RepoLens — RAG & Graph Validation Report
+# RepoLens — RAG & Graph Validation Report
 
 **Branch:** `member3/rag-validation`  
 **Validation date:** 7 December 2026  
@@ -97,10 +97,10 @@ Findings:
 - Unknown citation IDs are detected.
 - Unknown file paths are detected.
 - Line ranges outside retrieved context are detected.
-- Missing citations produce a warning rather than an error.
+- Missing citations produce a warning rather than an error. *(As of 7 December 2026 — see Post-validation updates for the change introduced in PR #3.)*
 - Citation validation is integrated into the RAG response.
 
-Automated citation tests: 2 passed.
+Automated citation tests: 2 passed. *(At time of validation — see Post-validation updates for current count.)*
 
 **Limitation:** Original source-code files were not present in the available dataset. Citation line ranges could not be independently checked against the original source files.
 
@@ -197,6 +197,8 @@ Final full-suite command:
 
 `py -3.14 -m pytest -v`
 
+> **Note:** This command used Python 3.14, which was installed on the validator's machine at the time of testing. The project targets Python 3.11. See Post-validation updates for the correct reproduction commands.
+
 Result:
 
 | Metric | Result |
@@ -213,13 +215,12 @@ No test failures occurred.
 
 Note: Individual test-suite results listed elsewhere in this report overlap with the full suite and should not be added together as unique tests.
 
-
 ## 8. Limitations and Pending Validation
 
 1. Validation against Team 1's combined indexed dataset has been completed. The dataset counts and validation results are documented in Section 11.
 2. The combined dataset contains 762 chunks, 681 symbols and 2,529 relationships. These counts were verified during the validation documented in Section 11.
 3. Original repository source files were not independently checked to verify citation line ranges.
-4. Retrieval relevance and graph behaviour require further evaluation, particularly regarding the 43 collapsed source-target relationship pairs and 578 null relationship targets.
+4. Retrieval relevance and graph behaviour require further evaluation, particularly regarding the 43 collapsed source-target relationship pairs and 578 null relationship targets. *(The 43-pair edge-collapsing issue has since been resolved — see Post-validation updates. The 578 null targets remain an open limitation.)*
 5. Actual CrossEncoder reranker behaviour, full LLM answer generation and production-scale performance remain pending validation.
 6. Embedding-model provenance has not been independently verified.
 
@@ -290,7 +291,7 @@ The graph was successfully constructed using NetworkX.
 **Observations:**
 - 578 relationships with null targets were skipped during graph construction.
 - 43 repeated source-target pairs were identified. Analysis of the original relationship records confirmed that all 43 pairs contained two different relationship types: `calls` and `references`. No repeated pairs contained duplicate relationships of the same type.
-- These 43 pairs were collapsed into single edges because the graph uses NetworkX `DiGraph`, which stores one edge per source-target pair. Therefore, the graph representation does not preserve these as separate edges for each relationship type.
+- These 43 pairs were collapsed into single edges because the graph used NetworkX `DiGraph`, which stored one edge per source-target pair. Therefore, the graph representation did not preserve these as separate edges for each relationship type at the time of this validation. *(See Post-validation updates for the resolution of this limitation.)*
 - These observations should be considered when evaluating relationship completeness.
 
 ### 11.3 Retrieval Validation
@@ -359,6 +360,8 @@ Command:
 
 `py -3.14 -m pytest backend/tests/test_rag_pipeline.py backend/tests/test_citations.py -v`
 
+> **Note:** This command used Python 3.14. See Post-validation updates for the correct Python 3.11 reproduction command.
+
 | Metric | Result |
 |---|---:|
 | Tests collected | 10 |
@@ -366,15 +369,15 @@ Command:
 | Failed | 0 |
 | Warnings | 17 |
 
-All 10 targeted tests passed. The warnings were dependency deprecation warnings.
+All 10 targeted tests passed. The warnings were dependency deprecation warnings. *(Test count reflects the suite at the time of this validation — see Post-validation updates for current counts.)*
 
 ### 11.8 Actual Dataset Limitations
 
 1. Some test files appear prominently in retrieval results, indicating scope for relevance improvement.
-2. The `DiGraph` representation collapses 43 repeated source-target relationship pairs.
+2. ~~The `DiGraph` representation collapses 43 repeated source-target relationship pairs.~~ **Resolved** — see Post-validation updates (14 December 2026).
 3. The graph builder skips 578 relationships with null targets.
 4. The Chroma embedding dimension matches the configured model dimension, but the original embedding-model provenance was not independently verified.
-5. The actual reranker was not evaluated in the manual RAG preparation test.
+5. The actual reranker was not evaluated against the combined dataset in the manual RAG preparation test.
 6. Full LLM answer generation against the combined dataset was not validated in this test run.
 7. These tests do not establish production-scale performance.
 
@@ -387,3 +390,127 @@ Citation validation and the targeted RAG/citation automated tests also passed.
 However, retrieval relevance, relationship completeness, embedding provenance and full LLM answer generation require further validation.
 
 **Actual combined dataset validation status: PASS WITH OBSERVATIONS AND LIMITATIONS.**
+
+---
+
+## Post-validation updates (14 December 2026)
+
+**Updated by:** Integration review following merge of PR #3
+(`feature/citation-reliability` → `integration/team1-team2`)
+
+This section documents changes to the codebase that affect findings recorded in the
+original validation above. Original results are preserved unmodified as a historical
+record of the state on 7–11 December 2026.
+
+### Graph implementation: DiGraph → MultiDiGraph
+
+The graph builder (`backend/app/graph/graph_builder.py`) was updated from
+`networkx.DiGraph` to `networkx.MultiDiGraph`. This resolves the edge-collapsing
+limitation identified in Sections 11.2 and 11.8.
+
+**Effect:** The 43 source-target symbol pairs that previously appeared as a single
+edge (because `DiGraph` stores one edge per source-target pair) are now preserved as
+two distinct edges — one for each relationship type (`calls` and `references`).
+
+**Updated graph counts for `Dhanyajith-coder/Repolens-RAG`:**
+
+| Metric | Report (11 Dec 2026) | Current (14 Dec 2026) | Reason for change |
+|---|---:|---:|---|
+| Graph edges | 1,908 | 1,951 | 43 collapsed pairs now preserved as 2 edges each |
+| Graph nodes | 681 | 681 | Unchanged |
+| Non-null relationship targets | 1,951 | 1,951 | Unchanged |
+| Null relationship targets | 578 | 578 | Unchanged — still skipped by graph builder |
+
+The 578 relationships with null `target_symbol_id` values continue to be skipped
+during graph construction. This is expected behaviour and remains an open limitation.
+
+### Citation validation: missing citations now an error
+
+The citation validator (`backend/app/services/citations.py`) was updated in PR #3.
+When an answer references no citation IDs despite citations being available in the
+context, the validator now records this as a **severity: error**, causing
+`validation["valid"]` to return `false`.
+
+This supersedes the finding in Section 4 which stated that missing citations produced
+a warning. The updated behaviour is verified by `test_citations.py` on the merged
+branch (`backend/tests/test_citations.py`).
+
+### Test suite counts
+
+The test counts in this report reflect the suite at the time of validation
+(7–11 December 2026). After PR #3 merged, the test suite expanded across three
+separate runners:
+
+| Suite | Runner | At validation (Dec 7–11) | After PR #3 merge (Dec 14) |
+|---|---|---:|---:|
+| Backend tests (`backend/tests/`) | pytest | 80 | 115 |
+| Root integration tests (`tests/`) | pytest | — | 160 |
+| Frontend API tests (`frontend/`) | tsx --test | — | 13 |
+| **Total** | | **80** | **288** |
+
+The backend suite (80 → 115) covers API, RAG pipeline, citations, retrieval,
+graph, and conversation store. The root integration suite (160) covers the analysis,
+ingestion, chunking, and storage pipeline. The frontend API suite (13) covers the
+TypeScript service layer. These are three distinct runners with no overlapping tests.
+
+The historical counts in Sections 7 and 11.7 are correct for their date.
+
+### Reproduction commands
+
+The commands `py -3.14 -m pytest -v` (Section 7) and
+`py -3.14 -m pytest backend/tests/test_rag_pipeline.py backend/tests/test_citations.py -v`
+(Section 11.7) used Python 3.14, which was installed on the validator's machine.
+The project targets **Python 3.11**. Use the following to reproduce with the standard
+project environment:
+
+```powershell
+# Backend tests (115) — run from the backend/ directory
+cd backend
+..\.venv\Scripts\python.exe -m pytest tests/ -v
+
+# Root integration tests (160) — run from the repository root
+.venv\Scripts\python.exe -m pytest tests/ -v
+
+# Frontend API tests (13) — run from the frontend/ directory
+cd frontend
+npm run test:api
+```
+
+### Unresolved limitations
+
+The following limitations identified during validation remain open after the PR #3
+merge:
+
+1. **578 null relationship targets** — relationships without a resolvable target
+   symbol continue to be skipped during graph construction. This is consistent with
+   the original report (Section 11.8, item 3).
+
+2. **Test-file retrieval ranking** — test files appear alongside implementation
+   files in retrieval results (Section 11.3). The retrieval path bonus added in
+   PR #3 does not currently penalise test directories, so this limitation is not
+   resolved.
+
+3. **Reranker not validated against the combined dataset** — the actual CrossEncoder
+   reranker was replaced with an identity/slice function during the manual RAG
+   context preparation test in Section 11.5. Its production ranking quality against
+   the full dataset remains unvalidated. The automated tests do exercise the reranker
+   code path with the mock dataset, but not with the combined indexed data.
+
+4. **Citation line ranges not independently verified** — indexed chunk line ranges
+   were not checked against original repository source files (Section 11.6 and
+   Section 4). This limitation applies to the combined dataset only; the automated
+   tests validate the citation format and consistency, not the line-range accuracy
+   against raw source.
+
+5. **Full LLM answer generation not validated against the combined dataset** —
+   end-to-end answer quality using `qwen2.5-coder:1.5b` was not tested against the
+   combined indexed data in this validation run (Section 11.6). The automated tests
+   exercise generation through `FakeLLM` stubs with the mock dataset.
+
+6. **Embedding model provenance unverified** — the origin of the embeddings in the
+   existing ChromaDB collection was not independently confirmed (Section 11.8,
+   item 4).
+
+7. **Production-scale performance not established** — the validation tests do not
+   cover indexing, retrieval, or graph performance at production scale
+   (Section 11.8, item 7).
