@@ -90,6 +90,7 @@ class RagPipeline:
         use_graph: bool = True,
         history: Optional[List[Dict[str, str]]] = None,
         condensed_query: Optional[str] = None,
+        graph_hop_depth: int = 2,
     ) -> Dict[str, Any]:
         """Retrieve, rerank, and assemble a token-budgeted prompt context."""
         self.require_repository(repo_id)
@@ -107,7 +108,11 @@ class RagPipeline:
 
         graph_symbols: List[Dict[str, Any]] = []
         if use_graph and ranked:
-            graph_symbols = _graph_symbols_for_chunks(ranked, repo_id=repo_id)
+            graph_symbols = _graph_symbols_for_chunks(
+                ranked,
+                repo_id=repo_id,
+                depth=graph_hop_depth,
+            )
 
         assembled = build_context_with_metadata(
             ranked,
@@ -171,6 +176,7 @@ class RagPipeline:
         use_graph: bool = True,
         history: Optional[List[Dict[str, str]]] = None,
         condensed_query: Optional[str] = None,
+        graph_hop_depth: int = 2,
     ) -> Dict[str, Any]:
         """Return a complete answer with citations and validation."""
         prepared = self.prepare(
@@ -181,6 +187,7 @@ class RagPipeline:
             use_graph=use_graph,
             history=history,
             condensed_query=condensed_query,
+            graph_hop_depth=graph_hop_depth,
         )
         if not prepared.get("context"):
             return self._payload(prepared, NO_CONTEXT_ANSWER)

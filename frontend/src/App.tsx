@@ -1131,6 +1131,7 @@ export default function App() {
                       <AiAssistantView
                         activeRepo={activeRepo}
                         apiBaseUrl={settings.apiBaseUrl}
+                        graphHopDepth={settings.graphHopDepth}
                         isFocusMode={isFocusMode}
                         prefilledPrompt={prefilledAssistantPrompt}
                         onClearPrefilledPrompt={() => setPrefilledAssistantPrompt(null)}

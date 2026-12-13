@@ -95,6 +95,7 @@ export interface RagQueryRequest {
   top_k?: number;
   token_budget?: number;
   use_graph?: boolean;
+  graph_hop_depth?: 1 | 2 | 3;
 }
 
 export interface BackendChatCitation {
