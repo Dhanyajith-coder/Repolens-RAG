@@ -1,13 +1,23 @@
 from collections import defaultdict
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from app.cache import metadata_cache
 from app.errors import FileNotFoundInRepoError, RepositoryNotFoundError
 from app.retrieval.data_loader import list_repositories, load_mock_data
+from app.services.repository_ingestion import (
+    RepositoryIngestionError,
+    ingest_github_repository,
+)
 
 router = APIRouter(prefix="/api/repos", tags=["Repositories"])
+
+
+class RepositoryIngestionRequest(BaseModel):
+    repo_url: str = Field(..., min_length=1, max_length=2048)
+    ref: Optional[str] = Field(default=None, max_length=1024)
 
 
 def _require_repo(repo_id: str) -> None:
@@ -25,6 +35,15 @@ def get_repositories() -> Dict[str, Any]:
     payload = {"repositories": list_repositories()}
     metadata_cache.set(("repos_list",), payload)
     return payload
+
+
+@router.post("/ingest", status_code=201)
+def ingest_repository(request: RepositoryIngestionRequest) -> Dict[str, Any]:
+    """Index a public GitHub repository for the existing repository APIs."""
+    try:
+        return ingest_github_repository(request.repo_url, request.ref)
+    except RepositoryIngestionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.get("/{repo_id:path}/files")

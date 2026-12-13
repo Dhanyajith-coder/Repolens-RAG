@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import math
 from pathlib import Path
+import re
 import tempfile
 from typing import Iterator
 
@@ -27,6 +28,7 @@ from ingestion.url_validator import (
 DEFAULT_CLONE_TIMEOUT_SECONDS = 120.0
 MAX_REPOSITORY_SIZE_KB = 500_000
 _MIN_TRANSFER_SPEED_BYTES_PER_SECOND = 1024
+_COMMIT_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
 
 
 class RepositoryCloneError(RuntimeError):
@@ -117,6 +119,7 @@ def clone_repository(
     *,
     timeout: float = DEFAULT_CLONE_TIMEOUT_SECONDS,
     max_size_kb: int = MAX_REPOSITORY_SIZE_KB,
+    commit_sha: str | None = None,
 ) -> Iterator[Repo]:
     """Clone a public GitHub repository into a temporary directory.
 
@@ -133,6 +136,10 @@ def clone_repository(
         raise ValueError("Timeout must be a finite, positive number of seconds.")
     if isinstance(max_size_kb, bool) or not isinstance(max_size_kb, int) or max_size_kb <= 0:
         raise ValueError("max_size_kb must be a positive integer.")
+    if commit_sha is not None and (
+        not isinstance(commit_sha, str) or _COMMIT_SHA_RE.fullmatch(commit_sha) is None
+    ):
+        raise ValueError("commit_sha must be a full 40-character hexadecimal SHA.")
 
     validated = _validate_repository(repo)
     try:
@@ -172,13 +179,19 @@ def clone_repository(
         git_environment = {
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": str(empty_git_config),
-            "GIT_CONFIG_COUNT": "3",
+            "GIT_CONFIG_COUNT": "6",
             "GIT_CONFIG_KEY_0": "core.hooksPath",
             "GIT_CONFIG_VALUE_0": str(hooks_path),
             "GIT_CONFIG_KEY_1": "protocol.file.allow",
             "GIT_CONFIG_VALUE_1": "never",
             "GIT_CONFIG_KEY_2": "http.followRedirects",
             "GIT_CONFIG_VALUE_2": "false",
+            "GIT_CONFIG_KEY_3": "http.connectTimeout",
+            "GIT_CONFIG_VALUE_3": str(transfer_timeout),
+            "GIT_CONFIG_KEY_4": "http.lowSpeedLimit",
+            "GIT_CONFIG_VALUE_4": str(_MIN_TRANSFER_SPEED_BYTES_PER_SECOND),
+            "GIT_CONFIG_KEY_5": "http.lowSpeedTime",
+            "GIT_CONFIG_VALUE_5": str(transfer_timeout),
             "GIT_ALLOW_PROTOCOL": "https",
             "GIT_TEMPLATE_DIR": str(template_path),
             "GIT_TERMINAL_PROMPT": "0",
@@ -187,12 +200,6 @@ def clone_repository(
         clone_options = [
             "--depth=1",
             "--no-recurse-submodules",
-            "--config",
-            f"http.connectTimeout={transfer_timeout}",
-            "--config",
-            f"http.lowSpeedLimit={_MIN_TRANSFER_SPEED_BYTES_PER_SECOND}",
-            "--config",
-            f"http.lowSpeedTime={transfer_timeout}",
         ]
 
         try:
@@ -209,4 +216,17 @@ def clone_repository(
                 f"Unable to create the temporary clone for {validated.canonical_url}: {exc}"
             ) from exc
 
-        yield cloned_repo
+        try:
+            if commit_sha is not None:
+                previous_environment = cloned_repo.git.update_environment(**git_environment)
+                try:
+                    cloned_repo.git.fetch("--depth=1", "origin", commit_sha)
+                    cloned_repo.git.checkout("--detach", commit_sha)
+                except GitError as exc:
+                    raise _clone_failure(validated, exc) from exc
+                finally:
+                    cloned_repo.git.update_environment(**previous_environment)
+
+            yield cloned_repo
+        finally:
+            cloned_repo.close()

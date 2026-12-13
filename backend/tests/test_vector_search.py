@@ -1,7 +1,11 @@
 import json
 
 from app.config import settings
-from app.retrieval.vector_search import create_vector_database, vector_search
+from app.retrieval.vector_search import (
+    create_vector_database,
+    replace_repository_chunks,
+    vector_search,
+)
 
 
 def test_vector_search(tmp_path, monkeypatch):
@@ -76,3 +80,59 @@ def test_vector_database_removes_chunks_not_in_selected_dataset(
 
     assert vector_database.deleted_ids == ["stale-chunk"]
     assert vector_database.added_ids == ["new-chunk"]
+
+
+def test_repository_vector_replacement_restores_previous_vectors_on_failure():
+    class FakeVectorDatabase:
+        def __init__(self):
+            self.records = {
+                "old": ("old content", {"repo_id": "owner/repo", "chunk_id": "old"}),
+                "stable": ("old stable", {"repo_id": "owner/repo", "chunk_id": "stable"}),
+                "other": ("other repo", {"repo_id": "elsewhere/repo", "chunk_id": "other"}),
+            }
+            self.fail_next_delete = True
+
+        def get(self, where, include):
+            ids = [key for key, (_, meta) in self.records.items() if meta["repo_id"] == where["repo_id"]]
+            return {
+                "ids": ids,
+                "documents": [self.records[key][0] for key in ids],
+                "metadatas": [self.records[key][1] for key in ids],
+            }
+
+        def add_texts(self, texts, metadatas, ids):
+            for text, metadata, chunk_id in zip(texts, metadatas, ids):
+                self.records[chunk_id] = (text, metadata)
+
+        def delete(self, ids):
+            if self.fail_next_delete:
+                self.fail_next_delete = False
+                raise RuntimeError("simulated vector delete failure")
+            for chunk_id in ids:
+                self.records.pop(chunk_id, None)
+
+    database = FakeVectorDatabase()
+    replacement_chunks = [
+        {
+            "chunk_id": "stable",
+            "repo_id": "owner/repo",
+            "file_path": "src/main.py",
+            "content": "updated stable",
+        },
+        {
+            "chunk_id": "new",
+            "repo_id": "owner/repo",
+            "file_path": "src/new.py",
+            "content": "new content",
+        },
+    ]
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="simulated vector delete failure"):
+        replace_repository_chunks(replacement_chunks, "owner/repo", database)
+
+    assert database.records["old"][0] == "old content"
+    assert database.records["stable"][0] == "old stable"
+    assert "new" not in database.records
+    assert database.records["other"][0] == "other repo"

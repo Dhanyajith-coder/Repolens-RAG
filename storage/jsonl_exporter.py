@@ -288,8 +288,11 @@ def _replace_outputs(output_dir: Path, contents: dict[str, str]) -> None:
             raise ValueError("JSONL output paths must be regular files.")
 
     with tempfile.TemporaryDirectory(
-        prefix=".repolens-jsonl-",
-        dir=output_dir,
+        prefix=".rlx-",
+        # Ingestion already writes to a nested staging directory. Keeping this
+        # temporary sibling short avoids exceeding Windows path limits while
+        # remaining on the same volume for atomic os.replace operations.
+        dir=output_dir.parent,
     ) as temporary_directory:
         temporary_path = Path(temporary_directory)
         staged_dir = temporary_path / "staged"

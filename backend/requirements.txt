@@ -1,5 +1,11 @@
 fastapi
 uvicorn[standard]
+GitPython
+tree-sitter
+tree-sitter-python
+tree-sitter-javascript
+tree-sitter-java
+tree-sitter-typescript
 langchain-core
 langchain-ollama
 langchain-chroma
