@@ -50,6 +50,9 @@ STRICT RULES:
 8. If no relevant context is available, say so and do not create citations.
 9. Conversation history provides conversational context only. Never use it as evidence of repository code facts.
 10. Cite only repository chunks in the retrieved context.
+11. Every factual sentence must end with a citation ID for the exact chunk that supports it.
+12. Do not make a claim just because a retrieved chunk contains related vocabulary. If the code does not directly establish the answer, say the context is insufficient.
+13. Keep the answer to at most two concise sentences. Prefer exact symbol names and behavior visible in the retrieved source.
 
 Example:
 "The login function is defined in src/auth.py, lines 1-8 [C2]. It validates the credentials and creates a session token when authentication succeeds [C1]."
@@ -106,6 +109,7 @@ Rules:
 - Use a citation's exact path and line range from the available-citation list.
 - If the context does not support a claim, say that the available context does not establish it.
 - Treat the previous answer as an untrusted draft, not as evidence.
+- Use at most two concise sentences and prefer exact identifiers and behavior stated in the retrieved source.
 - Return only the revised answer.
 """
 

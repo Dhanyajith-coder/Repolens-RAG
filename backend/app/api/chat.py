@@ -10,7 +10,11 @@ from app.errors import RepoLensError
 from app.services.citations import validate_citations
 from app.services.conversation_store import ConversationStore
 from app.services.llm_client import OllamaLLMClient
-from app.services.rag_pipeline import NO_CONTEXT_ANSWER, RagPipeline
+from app.services.rag_pipeline import (
+    INSUFFICIENT_EVIDENCE_ANSWER,
+    NO_CONTEXT_ANSWER,
+    RagPipeline,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Chat & LLM"])
@@ -201,6 +205,16 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
             return
 
         full_answer = "".join(parts)
+        if full_answer == INSUFFICIENT_EVIDENCE_ANSWER:
+            citations = []
+            validation = validate_citations(full_answer, [], repo_id=request.repo_id)
+        else:
+            validation = validate_citations(
+                full_answer,
+                citations,
+                evidence_chunks=prepared.get("selected_chunks") or [],
+                repo_id=request.repo_id,
+            )
         try:
             conversation_store.add_turn(
                 conversation_id,
@@ -224,7 +238,7 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
                     "query": request.query,
                     "condensed_query": condensed_query,
                     "citations": citations,
-                    "validation": validate_citations(full_answer, citations),
+                    "validation": validation,
                     "budget": budget,
                 }
             ),

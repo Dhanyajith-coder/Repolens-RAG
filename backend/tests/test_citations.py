@@ -55,5 +55,53 @@ def test_validate_citations_catches_errors_and_warnings():
     assert any(i["type"] == "line_out_of_range" for i in bad_lines["issues"])
 
     no_cite = validate_citations("It logs the user in.", citations)
-    assert no_cite["valid"] is True
-    assert any(i["type"] == "no_citations" and i["severity"] == "warning" for i in no_cite["issues"])
+    assert no_cite["valid"] is False
+    assert any(i["type"] == "no_citations" and i["severity"] == "error" for i in no_cite["issues"])
+
+
+def test_validate_citations_rejects_claim_without_lexical_source_support():
+    citation = build_citations(
+        [
+            {
+                "citation_id": "C1",
+                "chunk_id": "chunk_001",
+                "repo_id": "repo_123",
+                "file_path": "src/auth.py",
+                "start_line": 1,
+                "end_line": 2,
+                "content": "def login(): return authenticate()",
+            }
+        ]
+    )
+    result = validate_citations(
+        "Login deletes payment records [C1].",
+        citation,
+        evidence_chunks=[{"chunk_id": "chunk_001", "content": "def login(): return authenticate()"}],
+        repo_id="repo_123",
+    )
+    assert result["valid"] is False
+    assert any(issue["type"] == "unsupported_claim" for issue in result["issues"])
+
+
+def test_validate_citations_rejects_cross_repository_source():
+    citation = build_citations(
+        [
+            {
+                "citation_id": "C1",
+                "chunk_id": "chunk_001",
+                "repo_id": "repo_a",
+                "file_path": "src/auth.py",
+                "start_line": 1,
+                "end_line": 2,
+                "content": "def login(): return authenticate()",
+            }
+        ]
+    )
+    result = validate_citations(
+        "Login calls authenticate [C1].",
+        citation,
+        evidence_chunks=[{"chunk_id": "chunk_001", "content": "def login(): return authenticate()"}],
+        repo_id="repo_b",
+    )
+    assert result["valid"] is False
+    assert any(issue["type"] == "repository_mismatch" for issue in result["issues"])

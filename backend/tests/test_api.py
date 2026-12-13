@@ -27,10 +27,10 @@ class StubLLM:
     def generate(self, messages):
         if any("Rewrite the latest user question" in message.content for message in messages):
             return "How does login work?"
-        return "Login validates credentials and calls authenticate [C1] at src/auth.py:1-8."
+        return "Login accepts username and password [C1] at src/auth.py:1-8."
 
     async def astream(self, messages):
-        for piece in ["Login ", "calls ", "authenticate [C1]."]:
+        for piece in ["Login accepts ", "username and ", "password [C1]."]:
             yield piece
 
 
@@ -311,7 +311,7 @@ def test_chat_and_sse_streaming(monkeypatch, tmp_path):
         assert "event: metadata" in raw_text
         assert "event: token" in raw_text
         assert "event: done" in raw_text
-        assert "authenticate [C1]." in raw_text
+        assert "password [C1]." in raw_text
         assert "[C1]" in raw_text
 
     stream_history = store.get_history(stream_conversation_id, "repo_123")

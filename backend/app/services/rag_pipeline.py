@@ -24,6 +24,10 @@ NO_CONTEXT_ANSWER = (
     "No relevant code was found in this repository for that question. "
     "Try naming a file, function, or behavior that exists in the index."
 )
+INSUFFICIENT_EVIDENCE_ANSWER = (
+    "The retrieved repository code does not provide enough verifiable evidence "
+    "to answer this question. Try a more specific symbol, file, or behavior."
+)
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +104,9 @@ class RagPipeline:
         limit = top_k or settings.default_top_k
         budget = settings.default_token_budget if token_budget is None else token_budget
         search = self.search_fn or _default_search
-        candidates = search(retrieval_query, limit=max(limit * 3, limit), repo_id=repo_id)
+        candidates = search(retrieval_query, limit=max(limit * 6, limit), repo_id=repo_id)
+        # Enforce repository isolation even when a search provider ignores its filter.
+        candidates = [item for item in candidates if item.get("repo_id") == repo_id]
 
         if settings.enable_reranker and candidates:
             rerank = self.rerank_fn or _default_rerank
@@ -161,9 +167,27 @@ class RagPipeline:
             ),
             "answer": answer,
             "citations": citations,
-            "validation": validate_citations(answer, citations),
+            "validation": validate_citations(
+                answer,
+                citations,
+                evidence_chunks=prepared.get("selected_chunks") or [],
+                repo_id=prepared.get("repo_id"),
+            ),
             "budget": prepared.get("budget") or {},
         }
+
+    def _final_payload(self, prepared: Dict[str, Any], answer: str) -> Dict[str, Any]:
+        payload = self._payload(prepared, answer)
+        if self._has_valid_referenced_citation(payload):
+            return payload
+        payload = self._payload(prepared, INSUFFICIENT_EVIDENCE_ANSWER)
+        # Do not attach unused retrieved sources to an answer that declines to
+        # make repository claims.
+        payload["citations"] = []
+        payload["validation"] = validate_citations(
+            INSUFFICIENT_EVIDENCE_ANSWER, [], repo_id=prepared.get("repo_id")
+        )
+        return payload
 
     @staticmethod
     def _has_valid_referenced_citation(payload: Dict[str, Any]) -> bool:
@@ -223,7 +247,7 @@ class RagPipeline:
 
         retry_messages = self._citation_retry_messages(prepared, text)
         retry_answer = self.llm.generate(retry_messages)
-        return self._payload(prepared, retry_answer)
+        return self._final_payload(prepared, retry_answer)
 
     async def stream_tokens(self, prepared: Dict[str, Any]):
         """Yield the validated initial answer or one citation-repair answer."""
@@ -259,5 +283,7 @@ class RagPipeline:
                     yield token
                 raise
 
-        for token in final_tokens:
+        final_answer = "".join(final_tokens)
+        final_payload = self._final_payload(prepared, final_answer)
+        for token in [final_payload["answer"]]:
             yield token

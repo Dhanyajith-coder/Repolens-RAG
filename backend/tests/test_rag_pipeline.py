@@ -3,7 +3,11 @@ import asyncio
 import pytest
 
 from app.errors import RepositoryNotFoundError
-from app.services.rag_pipeline import NO_CONTEXT_ANSWER, RagPipeline
+from app.services.rag_pipeline import (
+    INSUFFICIENT_EVIDENCE_ANSWER,
+    NO_CONTEXT_ANSWER,
+    RagPipeline,
+)
 
 
 class FakeLLM:
@@ -116,7 +120,7 @@ def test_missing_citations_retry_once_with_context_and_citation_map():
     assert "context does not support a claim" in retry_prompt
 
 
-def test_both_attempts_without_citations_return_validator_warning_once():
+def test_both_attempts_without_citations_return_insufficient_evidence():
     llm = ScriptedLLM(
         answers=[
             "Login calls authenticate.",
@@ -130,16 +134,10 @@ def test_both_attempts_without_citations_return_validator_warning_once():
         use_graph=False,
     )
 
-    assert result["answer"] == "Login calls authenticate again."
+    assert result["answer"] == INSUFFICIENT_EVIDENCE_ANSWER
     assert result["validation"]["valid"] is True
     assert result["validation"]["referenced"] == []
-    assert result["validation"]["issues"] == [
-        {
-            "severity": "warning",
-            "type": "no_citations",
-            "detail": "The answer did not reference any retrieved citation ids.",
-        }
-    ]
+    assert result["citations"] == []
     assert len(llm.generate_messages) == 2
 
 
@@ -156,11 +154,10 @@ def test_retry_with_unknown_citation_id_remains_invalid():
         use_graph=False,
     )
 
-    assert result["answer"] == "Login calls authenticate [C99]."
-    assert result["validation"]["valid"] is False
-    assert result["validation"]["referenced"] == ["C99"]
-    assert result["validation"]["issues"][0]["type"] == "unknown_citation"
-    assert result["citations"][0]["citation_id"] == "C1"
+    assert result["answer"] == INSUFFICIENT_EVIDENCE_ANSWER
+    assert result["validation"]["valid"] is True
+    assert result["validation"]["referenced"] == []
+    assert result["citations"] == []
     assert len(llm.generate_messages) == 2
 
 
@@ -265,6 +262,44 @@ def test_follow_up_query_is_condensed_for_retrieval():
     assert result["query"] == "Explain the login function."
     assert result["condensed_query"] == "Explain the login function in src/auth.py"
     assert "[C1]" in result["answer"]
+
+
+def test_search_results_are_filtered_to_the_selected_repository():
+    def mixed_search(query, limit=5, repo_id=None):
+        return [
+            *_fake_search(query, limit, repo_id),
+            {
+                **_fake_search(query, limit, "another/repo")[0],
+                "chunk_id": "foreign-chunk",
+                "repo_id": "another/repo",
+                "content": "def delete_everything(): pass",
+            },
+        ]
+
+    pipeline = RagPipeline(
+        llm=FakeLLM(),
+        search_fn=mixed_search,
+        rerank_fn=_fake_rerank,
+    )
+    prepared = pipeline.prepare("How does login work?", "repo_123", use_graph=False)
+    assert all(item["repo_id"] == "repo_123" for item in prepared["selected_chunks"])
+
+
+def test_rag_pipeline_retrieves_a_wider_candidate_pool_before_reranking():
+    requested_limits = []
+
+    def search(query, limit=5, repo_id=None):
+        requested_limits.append(limit)
+        return _fake_search(query, limit=limit, repo_id=repo_id)
+
+    pipeline = RagPipeline(
+        llm=FakeLLM(),
+        search_fn=search,
+        rerank_fn=_fake_rerank,
+    )
+    pipeline.prepare("How does login work?", "repo_123", top_k=5, use_graph=False)
+
+    assert requested_limits == [30]
 
 
 def test_condensation_failure_falls_back_to_original_query():

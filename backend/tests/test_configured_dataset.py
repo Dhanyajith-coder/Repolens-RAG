@@ -100,7 +100,7 @@ class FakeLLM:
 
     def generate(self, messages):
         self.messages = messages
-        return "The selected entry calls its helper in src/entry_selected.py:1-2 [C1]."
+        return "entry_selected returns helper_selected [C1]."
 
 
 def test_chat_uses_selected_jsonl_bundle_for_keyword_vector_and_graph(
