@@ -1,4 +1,5 @@
 from pathlib import PurePosixPath
+import logging
 from typing import Any, Dict, List, Optional
 
 from app.retrieval.keyword_search import keyword_search
@@ -17,6 +18,7 @@ _GENERATED_PARTS = {
     ".ruff_cache", ".tox", ".turbo", ".venv", "build", "coverage", "dist",
     "htmlcov", "node_modules", "out", "target", "vendor", "venv", "__pycache__",
 }
+logger = logging.getLogger(__name__)
 
 
 def _retrieval_artifact(path: str) -> bool:
@@ -63,7 +65,13 @@ def hybrid_search(
         return []
 
     keyword_results = keyword_search(query, limit=limit, repo_id=repo_id)
-    vector_results = vector_search(query, limit=limit, repo_id=repo_id)
+    try:
+        vector_results = vector_search(query, limit=limit, repo_id=repo_id)
+    except Exception:
+        # Keep lexical retrieval useful when the optional local embedding model
+        # or Chroma query is unavailable. The failure is logged for diagnosis.
+        logger.exception("Vector retrieval failed; continuing with keyword results")
+        vector_results = []
 
     scores: Dict[str, float] = {}
     combined_results: Dict[str, Dict[str, Any]] = {}

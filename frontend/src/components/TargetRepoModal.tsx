@@ -33,6 +33,7 @@ interface TargetRepoModalProps {
   backendRepositories: BackendRepository[];
   repositoryListError: string | null;
   onSelectBackendRepository: (repository: BackendRepository) => void;
+  onDismissJobError: () => void;
   onOpenUploadZip?: () => void;
   onRunAnalysis: (
     normalizedUrl: string,
@@ -51,6 +52,7 @@ export const TargetRepoModal: React.FC<TargetRepoModalProps> = ({
   backendRepositories,
   repositoryListError,
   onSelectBackendRepository,
+  onDismissJobError,
   onOpenUploadZip,
   onRunAnalysis,
 }) => {
@@ -62,8 +64,8 @@ export const TargetRepoModal: React.FC<TargetRepoModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setUrlInput(activeRepo.url);
-      setBranchInput(activeRepo.selectedRef.value || 'main');
-      setRefType(activeRepo.selectedRef.type || 'branch');
+      setBranchInput(activeRepo.url ? activeRepo.selectedRef.value || 'main' : 'main');
+      setRefType(activeRepo.url ? activeRepo.selectedRef.type || 'branch' : 'branch');
       setValidationError(null);
     }
   }, [isOpen, activeRepo]);
@@ -85,17 +87,14 @@ export const TargetRepoModal: React.FC<TargetRepoModalProps> = ({
     }
 
     const cleanRef = branchInput.trim() || 'main';
-    onClose();
     await onRunAnalysis(check.normalizedUrl, cleanRef, refType);
   };
 
-  const handleSelectPreset = async (preset: RepoPreset) => {
+  const handleSelectPreset = (preset: RepoPreset) => {
     setValidationError(null);
     setUrlInput(preset.url);
     setBranchInput(preset.branch);
     setRefType('branch');
-    onClose();
-    await onRunAnalysis(preset.url, preset.branch, 'branch');
   };
 
   const handleSimulateError = async (code: PipelineErrorCode) => {
@@ -228,12 +227,19 @@ export const TargetRepoModal: React.FC<TargetRepoModalProps> = ({
                     SHA: {activeCommitSha}
                   </span>
                 </div>
+                {jobState.error && (
+                  <PipelineErrorBanner
+                    error={jobState.error}
+                    onDismiss={onDismissJobError}
+                    onRetry={() => void onRunAnalysis(urlInput, branchInput, refType)}
+                  />
+                )}
               </div>
             )}
 
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-              Repository ingestion is unavailable in the shared backend. The analysis form and
-              sample presets below are demo-only; choose an indexed repository to load live data.
+              Public GitHub repositories with Python source are supported. Clones are temporary;
+              the generated code index is retained for browsing and chat.
             </div>
 
             <div className="space-y-2.5">
@@ -324,6 +330,10 @@ export const TargetRepoModal: React.FC<TargetRepoModalProps> = ({
                     type="text"
                     value={urlInput}
                     onChange={(e) => {
+                      if (e.target.value.trim() !== urlInput.trim()) {
+                        setBranchInput('main');
+                        setRefType('branch');
+                      }
                       setUrlInput(e.target.value);
                       if (validationError) setValidationError(null);
                     }}
@@ -420,11 +430,15 @@ export const TargetRepoModal: React.FC<TargetRepoModalProps> = ({
                   </button>
                   <button
                     type="submit"
-                    disabled
+                    disabled={isAnalyzing || !urlInput.trim()}
                     className="flex-1 sm:flex-initial h-10 px-5 metallic-cta text-[11px] font-mono uppercase tracking-[0.16em] inline-flex items-center justify-center gap-2 disabled:opacity-60"
                   >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Analysis unavailable</span>
+                    {isAnalyzing ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                    )}
+                    <span>{isAnalyzing ? 'Indexing repository…' : 'Index repository'}</span>
                   </button>
                 </div>
               </div>

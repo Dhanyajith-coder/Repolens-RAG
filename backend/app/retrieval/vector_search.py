@@ -11,7 +11,10 @@ from app.retrieval.data_loader import load_mock_data
 @lru_cache(maxsize=1)
 def get_embeddings() -> HuggingFaceEmbeddings:
     """Lazily load and cache the HuggingFace embedding model."""
-    return HuggingFaceEmbeddings(model_name=settings.embedding_model_name)
+    return HuggingFaceEmbeddings(
+        model_name=settings.embedding_model_name,
+        model_kwargs={"local_files_only": True},
+    )
 
 
 def _open_vector_database() -> Chroma:

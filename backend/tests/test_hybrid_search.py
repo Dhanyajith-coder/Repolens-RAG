@@ -27,3 +27,27 @@ def test_hybrid_search_drops_localization_and_foreign_chunks_when_source_exists(
     results = module.hybrid_search("How is route registered?", repo_id="repo_123")
 
     assert [item["chunk_id"] for item in results] == ["implementation"]
+
+
+def test_hybrid_search_uses_keyword_results_when_vector_search_fails(monkeypatch):
+    from app.retrieval import hybrid_search as module
+
+    record = {
+        "chunk_id": "keyword-only",
+        "repo_id": "repo_123",
+        "file_path": "src/main.py",
+        "content": "def main(): return True",
+        "start_line": 1,
+        "end_line": 1,
+    }
+    monkeypatch.setattr(module, "keyword_search", lambda *args, **kwargs: [record])
+
+    def fail_vector(*args, **kwargs):
+        raise RuntimeError("local embedding model unavailable")
+
+    monkeypatch.setattr(module, "vector_search", fail_vector)
+
+    results = module.hybrid_search("main entry point", repo_id="repo_123")
+
+    assert [item["chunk_id"] for item in results] == ["keyword-only"]
+    assert results[0]["repo_id"] == "repo_123"

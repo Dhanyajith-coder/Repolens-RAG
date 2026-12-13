@@ -48,24 +48,42 @@ def _graph_symbols_for_chunks(
     chunks: List[Dict[str, Any]], repo_id: str, depth: int = 1
 ) -> List[Dict[str, Any]]:
     """Attach nearby dependency-graph symbols for the top retrieved chunks."""
-    from app.graph.graph_retrieval import graph_assisted_retrieval
+    import networkx as nx
+    from app.graph.graph_builder import build_code_graph
 
     data = load_mock_data(repo_id=repo_id)
     symbol_index = {
         (symbol["file_path"], symbol.get("symbol_name")): symbol["symbol_id"]
         for symbol in data["symbols"]
     }
+    graph = build_code_graph(repo_id=repo_id)
     seen = set()
     related: List[Dict[str, Any]] = []
     for chunk in chunks[:3]:
         symbol_id = symbol_index.get((chunk.get("file_path"), chunk.get("symbol_name")))
-        if not symbol_id:
+        if not symbol_id or symbol_id not in graph:
             continue
-        for item in graph_assisted_retrieval(symbol_id, depth=depth, repo_id=repo_id):
-            if item["symbol_id"] in seen:
+        distances = nx.single_source_shortest_path_length(
+            graph, symbol_id, cutoff=depth
+        )
+        for related_id, distance in distances.items():
+            if related_id == symbol_id or related_id in seen:
                 continue
-            seen.add(item["symbol_id"])
-            related.append(item)
+            seen.add(related_id)
+            symbol = graph.nodes[related_id]
+            related.append(
+                {
+                    "symbol_id": related_id,
+                    "repo_id": symbol.get("repo_id", ""),
+                    "symbol_name": symbol["symbol_name"],
+                    "qualified_name": symbol.get("qualified_name", ""),
+                    "symbol_type": symbol["symbol_type"],
+                    "file_path": symbol["file_path"],
+                    "start_line": symbol["start_line"],
+                    "end_line": symbol["end_line"],
+                    "distance": distance,
+                }
+            )
     return related
 
 
@@ -95,6 +113,7 @@ class RagPipeline:
         top_k: Optional[int] = None,
         token_budget: Optional[int] = None,
         use_graph: bool = True,
+        graph_hop_depth: int = 2,
         history: Optional[List[Dict[str, str]]] = None,
         condensed_query: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -110,13 +129,39 @@ class RagPipeline:
 
         if settings.enable_reranker and candidates:
             rerank = self.rerank_fn or _default_rerank
-            ranked = rerank(retrieval_query, candidates, limit=max(limit * 2, limit))
+            try:
+                ranked = rerank(
+                    retrieval_query, candidates, limit=max(limit * 2, limit)
+                )
+                if ranked and all(
+                    isinstance(item.get("rerank_score"), (int, float))
+                    and not isinstance(item.get("rerank_score"), bool)
+                    for item in ranked
+                ):
+                    ranked = [
+                        item
+                        for item in ranked
+                        if item["rerank_score"] >= settings.min_rerank_score
+                    ]
+                    if not ranked:
+                        logger.info(
+                            "No retrieved chunks met the relevance threshold for %s",
+                            repo_id,
+                        )
+            except Exception:
+                logger.exception(
+                    "Reranking failed for %s; preserving hybrid retrieval order",
+                    repo_id,
+                )
+                ranked = list(candidates)[: max(limit * 2, limit)]
         else:
             ranked = list(candidates)[: max(limit * 2, limit)]
 
         graph_symbols: List[Dict[str, Any]] = []
         if use_graph and ranked:
-            graph_symbols = _graph_symbols_for_chunks(ranked, repo_id=repo_id)
+            graph_symbols = _graph_symbols_for_chunks(
+                ranked, repo_id=repo_id, depth=graph_hop_depth
+            )
 
         assembled = build_context_with_metadata(
             ranked,
@@ -218,6 +263,7 @@ class RagPipeline:
         top_k: Optional[int] = None,
         token_budget: Optional[int] = None,
         use_graph: bool = True,
+        graph_hop_depth: int = 2,
         history: Optional[List[Dict[str, str]]] = None,
         condensed_query: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -228,6 +274,7 @@ class RagPipeline:
             top_k=top_k,
             token_budget=token_budget,
             use_graph=use_graph,
+            graph_hop_depth=graph_hop_depth,
             history=history,
             condensed_query=condensed_query,
         )

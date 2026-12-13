@@ -67,7 +67,7 @@ def _edge_to_react_flow(
 
 
 def _layout_subgraph(
-    graph: nx.DiGraph,
+    graph: nx.MultiDiGraph,
     node_ids: List[str],
     roles: Optional[Dict[str, str]] = None,
     distances: Optional[Dict[str, int]] = None,
@@ -155,7 +155,7 @@ def get_architecture_graph(repo_id: str) -> Dict[str, Any]:
     return payload
 
 
-def _symbol_summary(graph: nx.DiGraph, symbol_id: str, distance: int = 0) -> Dict[str, Any]:
+def _symbol_summary(graph: nx.MultiDiGraph, symbol_id: str, distance: int = 0) -> Dict[str, Any]:
     attrs = graph.nodes[symbol_id]
     return {
         "symbol_id": symbol_id,

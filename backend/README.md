@@ -77,25 +77,18 @@ backend/
 
 ## 4. Environment Setup
 
-Open PowerShell inside the backend directory.
-
-Create a virtual environment:
+Open PowerShell in the repository root (`RepoLens`). Use the existing root
+`.venv`; create it if needed:
 
 ```powershell
 python -m venv .venv
 ```
 
-Activate it:
+Then activate it and install backend dependencies:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-```
-
-Install dependencies:
-
-```powershell
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+python -m pip install -r backend\requirements.txt
 ```
 
 ## 5. Environment Configuration
@@ -109,10 +102,11 @@ REPOLENS_ENV=development
 LOG_LEVEL=INFO
 
 # Optional: directory containing all three Team 1 JSONL export files.
-# Omit this setting to keep using backend/data.
-DATA_DIR=path/to/exported-data
+# Defaults to integration_output_combined when present, otherwise backend/data.
+# Relative paths resolve from the repository root.
+# DATA_DIR=integration_output_combined
 
-OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_BASE_URL=http://127.0.0.1:11436
 OLLAMA_MODEL=qwen2.5-coder:1.5b
 OLLAMA_TEMPERATURE=0.1
 OLLAMA_TIMEOUT_SECONDS=60
@@ -125,11 +119,15 @@ CACHE_TTL_SECONDS=300
 
 Do not commit the `.env` file to GitHub because it contains local configuration.
 
-`DATA_DIR` selects one active dataset directory for this backend instance. The
-directory must contain `chunks.jsonl`, `symbols.jsonl`, and
-`relationships.jsonl`; all three are read from that same directory. Chat,
-keyword retrieval, vector indexing, and graph retrieval use this configured
-dataset, while `repo_id` filters records within it.
+`DATA_DIR` selects one active dataset directory for this backend instance. When
+it is unset, the local demo automatically uses the repository-root
+`integration_output_combined` directory if it exists, and falls back to
+`backend/data` otherwise. Relative `DATA_DIR` values resolve from the repository
+root, independent of the current working directory. The selected directory must
+contain `chunks.jsonl`, `symbols.jsonl`, and `relationships.jsonl`; all three
+are read from that same directory. Chat, keyword retrieval, vector indexing,
+and graph retrieval use this configured dataset, while `repo_id` filters
+records within it.
 
 ## 6. Ollama Setup
 
@@ -151,18 +149,13 @@ Make sure Ollama is running before starting the backend.
 
 ## 7. Run the Backend Locally
 
-Open PowerShell inside the `backend` directory.
-
-Activate the virtual environment:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
-
-Start the FastAPI server:
+From the repository root, start the FastAPI server using the root `.venv`.
+`--app-dir backend` adds the backend folder to Python's import path, so the
+`app.main:app` entry point resolves even though the command is run from the
+repository root:
 
 ```powershell
-uvicorn app.main:app --reload
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
 ```
 
 Backend URL:
@@ -197,6 +190,7 @@ Important API routes include:
 - `GET /`
 - `GET /health`
 - `GET /api/repos`
+- `POST /api/repos/ingest`
 - `POST /api/chat`
 - `POST /api/chat/stream`
 - `GET /api/llm/status`
@@ -246,6 +240,29 @@ curl.exe -N -X POST "http://127.0.0.1:8000/api/chat/stream" `
 
 The stream emits `metadata`, `token`, and `done` events on success, or an `error`
 event on failure. Incomplete answers are not added to conversation history.
+
+## GitHub repository ingestion
+
+`POST /api/repos/ingest` accepts a public GitHub URL and an optional branch, tag,
+or commit SHA. It uses the existing clone, parsing, extraction, and JSONL export
+pipeline, then indexes the generated chunks in ChromaDB. This initial ingestion
+path requires Python source and limits input to 5,000 indexable files and 50 MB
+of source. The temporary clone is removed after indexing; generated JSONL data
+is stored under `backend/indexed_repositories` and does not replace the configured
+pre-indexed dataset.
+
+```powershell
+$body = @{
+  repo_url = "https://github.com/owner/repository"
+  ref = "main"
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post `
+  -Uri "http://127.0.0.1:8000/api/repos/ingest" `
+  -ContentType "application/json" -Body $body
+```
+
+For Docker, build from the repository root so the existing root-level ingestion
+modules are included: `docker build -f backend/Dockerfile -t repolens-backend .`.
 
 ## 10. Main Backend Components
 

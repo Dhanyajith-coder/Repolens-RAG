@@ -1,6 +1,9 @@
 
 import asyncio
+import hashlib
 import json
+
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -11,6 +14,13 @@ from app.api import repos as repos_api
 from app.main import app
 from app.services.conversation_store import ConversationStore
 from app.services.rag_pipeline import RagPipeline
+
+
+def test_chat_request_bounds_graph_hop_depth():
+    assert ChatRequest(repo_id="repo", query="question").graph_hop_depth == 2
+    for depth in (0, 4):
+        with pytest.raises(ValueError):
+            ChatRequest(repo_id="repo", query="question", graph_hop_depth=depth)
 
 
 class StubLLM:
@@ -27,10 +37,10 @@ class StubLLM:
     def generate(self, messages):
         if any("Rewrite the latest user question" in message.content for message in messages):
             return "How does login work?"
-        return "Login accepts username and password [C1] at src/auth.py:1-8."
+        return "Login accepts username and password at src/auth.py:1-8 [C1]."
 
     async def astream(self, messages):
-        for piece in ["Login accepts ", "username and ", "password [C1]."]:
+        for piece in ["Login accepts ", "username and ", "password at src/auth.py:1-8 [C1]."]:
             yield piece
 
 
@@ -133,6 +143,210 @@ def test_code_viewer_does_not_pad_chunk_text_to_declared_line_range():
     assert body["chunks"][0]["start_line"] == 1
     assert body["chunks"][0]["end_line"] == 6
     assert len(body["content"].splitlines()) == 3
+
+
+def test_code_viewer_fetches_commit_pinned_source_and_verifies_chunk_lines(monkeypatch):
+    repo_id = "test-org/test-repo"
+    commit_sha = "a" * 40
+    source = b"def alpha():\n    return 1\n\ndef beta():\n    return 2\n"
+    blob_sha = hashlib.sha1(
+        b"blob " + str(len(source)).encode("ascii") + b"\0" + source
+    ).hexdigest()
+    chunks = [
+        {
+            "chunk_id": "chunk-alpha",
+            "repo_id": repo_id,
+            "commit_sha": commit_sha,
+            "blob_sha": blob_sha,
+            "file_path": "src/service.py",
+            "start_line": 1,
+            "end_line": 2,
+            "content": "def alpha():\n    return 1\n",
+        },
+        {
+            "chunk_id": "chunk-beta",
+            "repo_id": repo_id,
+            "commit_sha": commit_sha,
+            "blob_sha": blob_sha,
+            "file_path": "src/service.py",
+            "start_line": 4,
+            "end_line": 5,
+            "content": "def beta():\n    return 2\n",
+        },
+    ]
+    monkeypatch.setattr(
+        repos_api,
+        "list_repositories",
+        lambda: [{"repo_id": repo_id}],
+    )
+    monkeypatch.setattr(
+        repos_api,
+        "load_mock_data",
+        lambda repo_id=None: {"chunks": chunks, "symbols": [], "relationships": []},
+    )
+    requested_urls = []
+
+    class Response:
+        content = source
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+    monkeypatch.setattr(
+        repos_api.httpx,
+        "get",
+        lambda url, **kwargs: requested_urls.append((url, kwargs)) or Response(),
+    )
+
+    response = client.get(
+        f"/api/repos/{repo_id}/file",
+        params={"path": "src/service.py"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source_available"] is True
+    assert body["total_lines"] == 5
+    assert body["content"] == source.decode("utf-8")
+    assert [chunk["source_lines_match"] for chunk in body["chunks"]] == [True, True]
+    assert requested_urls == [
+        (
+            f"https://raw.githubusercontent.com/{repo_id}/{commit_sha}/src/service.py",
+            {"timeout": 5.0, "follow_redirects": False},
+        )
+    ]
+
+
+def test_code_viewer_rejects_source_when_git_blob_hash_does_not_match(monkeypatch):
+    repo_id = "test-org/test-repo"
+    chunks = [{
+        "chunk_id": "chunk-alpha",
+        "repo_id": repo_id,
+        "commit_sha": "a" * 40,
+        "blob_sha": "b" * 40,
+        "file_path": "src/service.py",
+        "start_line": 1,
+        "end_line": 1,
+        "content": "def alpha(): pass",
+    }]
+    monkeypatch.setattr(
+        repos_api,
+        "list_repositories",
+        lambda: [{"repo_id": repo_id}],
+    )
+    monkeypatch.setattr(
+        repos_api,
+        "load_mock_data",
+        lambda repo_id=None: {"chunks": chunks, "symbols": [], "relationships": []},
+    )
+
+    class Response:
+        content = b"different source\n"
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+    monkeypatch.setattr(repos_api.httpx, "get", lambda *args, **kwargs: Response())
+    response = client.get(
+        f"/api/repos/{repo_id}/file",
+        params={"path": "src/service.py"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source_available"] is False
+    assert body["total_lines"] is None
+    assert body["chunks"][0]["content"] == "def alpha(): pass"
+    assert "source_lines_match" not in body["chunks"][0]
+
+
+def test_code_viewer_marks_chunk_unverified_when_recorded_lines_do_not_match(monkeypatch):
+    repo_id = "test-org/test-repo"
+    commit_sha = "a" * 40
+    source = b"def alpha(): pass\n"
+    blob_sha = hashlib.sha1(
+        b"blob " + str(len(source)).encode("ascii") + b"\0" + source
+    ).hexdigest()
+    chunks = [{
+        "chunk_id": "chunk-alpha",
+        "repo_id": repo_id,
+        "commit_sha": commit_sha,
+        "blob_sha": blob_sha,
+        "file_path": "src/service.py",
+        "start_line": 2,
+        "end_line": 2,
+        "content": "def alpha(): pass",
+    }]
+    monkeypatch.setattr(
+        repos_api,
+        "list_repositories",
+        lambda: [{"repo_id": repo_id}],
+    )
+    monkeypatch.setattr(
+        repos_api,
+        "load_mock_data",
+        lambda repo_id=None: {"chunks": chunks, "symbols": [], "relationships": []},
+    )
+
+    class Response:
+        content = source
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+    monkeypatch.setattr(repos_api.httpx, "get", lambda *args, **kwargs: Response())
+    response = client.get(
+        f"/api/repos/{repo_id}/file",
+        params={"path": "src/service.py"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source_available"] is True
+    assert body["chunks"][0]["source_lines_match"] is False
+
+
+def test_code_viewer_verifies_ast_chunk_after_ignoring_whitespace_edges(monkeypatch):
+    repo_id = "test-org/test-repo"
+    commit_sha = "a" * 40
+    source = b"class Flask:\n    def wsgi_app(self):\n        return self.app\n\n    def next_method(self):\n        pass\n"
+    blob_sha = hashlib.sha1(
+        b"blob " + str(len(source)).encode("ascii") + b"\0" + source
+    ).hexdigest()
+    chunks = [{
+        "chunk_id": "chunk-wsgi",
+        "repo_id": repo_id,
+        "commit_sha": commit_sha,
+        "blob_sha": blob_sha,
+        "file_path": "src/flask/app.py",
+        "start_line": 2,
+        "end_line": 6,
+        "content": "def wsgi_app(self):\n        return self.app\n\n    ",
+    }]
+    monkeypatch.setattr(repos_api, "list_repositories", lambda: [{"repo_id": repo_id}])
+    monkeypatch.setattr(
+        repos_api,
+        "load_mock_data",
+        lambda repo_id=None: {"chunks": chunks, "symbols": [], "relationships": []},
+    )
+
+    class Response:
+        content = source
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+    monkeypatch.setattr(repos_api.httpx, "get", lambda *args, **kwargs: Response())
+    response = client.get(
+        f"/api/repos/{repo_id}/file", params={"path": "src/flask/app.py"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["chunks"][0]["source_lines_match"] is True
 
 
 def test_graph_endpoints():
@@ -247,6 +461,14 @@ def test_repository_and_graph_routes_accept_owner_repository_id(monkeypatch):
 def test_chat_and_sse_streaming(monkeypatch, tmp_path):
     store = ConversationStore(db_path=tmp_path / "conversations.db")
     monkeypatch.setattr(chat_api, "conversation_store", store)
+    original_run_in_threadpool = chat_api.run_in_threadpool
+    pooled_functions = []
+
+    async def observe_threadpool(function, *args, **kwargs):
+        pooled_functions.append(function)
+        return await original_run_in_threadpool(function, *args, **kwargs)
+
+    monkeypatch.setattr(chat_api, "run_in_threadpool", observe_threadpool)
     stub_pipeline = RagPipeline(
         llm=StubLLM(),
         search_fn=_stub_search,
@@ -311,7 +533,7 @@ def test_chat_and_sse_streaming(monkeypatch, tmp_path):
         assert "event: metadata" in raw_text
         assert "event: token" in raw_text
         assert "event: done" in raw_text
-        assert "password [C1]." in raw_text
+        assert "src/auth.py:1-8 [C1]." in raw_text
         assert "[C1]" in raw_text
 
     stream_history = store.get_history(stream_conversation_id, "repo_123")
@@ -323,6 +545,8 @@ def test_chat_and_sse_streaming(monkeypatch, tmp_path):
     ]
     assert stream_history[0]["content"] == "Where is authentication?"
     assert "[C1]" in stream_history[-1]["content"]
+    assert chat_api.prepare_conversation in pooled_functions
+    assert stub_pipeline.prepare in pooled_functions
 
 
 def test_chat_reuses_conversation_but_isolates_other_repositories(monkeypatch, tmp_path):

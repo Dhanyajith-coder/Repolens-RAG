@@ -49,7 +49,7 @@ export interface RepositoryInfo {
   totalFiles: number;
   totalSymbols: number;
   totalDependencies: number;
-  status: 'Preview Ready' | 'Warning' | 'Failed';
+  status: 'Preview Ready' | 'Warning' | 'Failed' | 'Indexed';
   isDemo: boolean;
   languages: LanguageStat[];
 }

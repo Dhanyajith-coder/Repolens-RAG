@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from app.errors import RepositoryNotFoundError
+from app.services import rag_pipeline as rag_pipeline_module
 from app.services.rag_pipeline import (
     INSUFFICIENT_EVIDENCE_ANSWER,
     NO_CONTEXT_ANSWER,
@@ -80,6 +81,85 @@ def test_rag_pipeline_answer():
     assert result["budget"]["chunks_selected"] == 1
 
 
+def test_configured_graph_hop_depth_reaches_existing_graph_traversal(monkeypatch):
+    observed_depths = []
+    monkeypatch.setattr(RagPipeline, "require_repository", lambda self, repo_id: None)
+    monkeypatch.setattr(
+        rag_pipeline_module,
+        "_graph_symbols_for_chunks",
+        lambda chunks, repo_id, depth: observed_depths.append(depth) or [],
+    )
+    pipeline = RagPipeline(search_fn=_fake_search, rerank_fn=_fake_rerank)
+
+    pipeline.prepare(
+        "How does login work?",
+        repo_id="repo_123",
+        graph_hop_depth=3,
+    )
+
+    assert observed_depths == [3]
+
+
+def test_rag_pipeline_falls_back_when_optional_reranker_fails(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "enable_reranker", True)
+
+    def fail_rerank(query, results, limit=5):
+        raise RuntimeError("reranker model unavailable locally")
+
+    pipeline = RagPipeline(
+        llm=FakeLLM(),
+        search_fn=_fake_search,
+        rerank_fn=fail_rerank,
+    )
+
+    prepared = pipeline.prepare(
+        "How does login work?",
+        repo_id="repo_123",
+        use_graph=False,
+    )
+
+    assert prepared["selected_chunks"][0]["chunk_id"] == "chunk_001"
+    assert "def login" in prepared["context"]
+
+
+def test_rag_pipeline_does_not_send_below_threshold_chunks_to_llm(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "enable_reranker", True)
+    monkeypatch.setattr(settings, "min_rerank_score", -5.0)
+
+    class CountingLLM(FakeLLM):
+        def __init__(self):
+            self.generate_count = 0
+
+        def generate(self, messages):
+            self.generate_count += 1
+            return super().generate(messages)
+
+    llm = CountingLLM()
+
+    def low_relevance_rerank(query, results, limit=5):
+        return [{**item, "rerank_score": -8.2} for item in results[:limit]]
+
+    pipeline = RagPipeline(
+        llm=llm,
+        search_fn=_fake_search,
+        rerank_fn=low_relevance_rerank,
+    )
+
+    result = pipeline.answer(
+        "Where is the application entry point?",
+        repo_id="repo_123",
+        use_graph=False,
+    )
+
+    assert result["answer"] == NO_CONTEXT_ANSWER
+    assert result["citations"] == []
+    assert llm.generate_count == 0
+
+
 def test_valid_initial_answer_does_not_retry():
     llm = ScriptedLLM(answers=["Login uses authenticate [C1]."])
     result = _pipeline_with_llm(llm).answer(
@@ -117,6 +197,8 @@ def test_missing_citations_retry_once_with_context_and_citation_map():
     assert "Retrieved context" in retry_prompt
     assert "authenticate(username, password)" in retry_prompt
     assert "Do not invent citation IDs, file paths, or line numbers." in retry_prompt
+    assert "Every factual sentence must end with a citation ID" in retry_prompt
+    assert "Required format example:" in retry_prompt
     assert "context does not support a claim" in retry_prompt
 
 

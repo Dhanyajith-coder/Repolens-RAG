@@ -79,6 +79,7 @@ export interface BackendFileContent {
     start_line: number;
     end_line: number;
     content: string;
+    source_lines_match?: boolean;
   }[];
 }
 
@@ -120,6 +121,7 @@ export interface RagQueryRequest {
   top_k?: number;
   token_budget?: number;
   use_graph?: boolean;
+  graph_hop_depth?: 1 | 2 | 3;
 }
 
 export interface BackendChatCitation {
@@ -423,7 +425,8 @@ export const RepoLensApiService = {
   async listRepositories(baseUrl = DEFAULT_API_BASE): Promise<BackendRepository[]> {
     const data = await requestWithTimeout<{ repositories: BackendRepository[] }>(
       buildApiUrl(baseUrl, '/api/repos'),
-      { method: 'GET' }
+      { method: 'GET' },
+      15000
     );
     return data.repositories;
   },

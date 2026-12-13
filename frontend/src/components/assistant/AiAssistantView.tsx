@@ -21,6 +21,7 @@ import { CodeViewerDrawer } from '../CodeViewerDrawer';
 interface AiAssistantViewProps {
   activeRepo: RepositoryInfo;
   apiBaseUrl: string;
+  graphHopDepth: 1 | 2 | 3;
   isFocusMode?: boolean;
   prefilledPrompt?: string | null;
   onClearPrefilledPrompt?: () => void;
@@ -37,6 +38,7 @@ function getCitationStatusStyle(status: StructuredCitation['status']): string {
 export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   activeRepo,
   apiBaseUrl,
+  graphHopDepth,
   isFocusMode = false,
   prefilledPrompt,
   onClearPrefilledPrompt,
@@ -107,6 +109,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         top_k: 8,
         token_budget: 2048,
         use_graph: true,
+        graph_hop_depth: graphHopDepth,
       },
       apiBaseUrl
     );

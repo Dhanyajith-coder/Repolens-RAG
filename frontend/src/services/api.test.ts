@@ -93,7 +93,7 @@ test('service requests use the shared backend paths and chat response contract',
   await RepoLensApiService.fetchRepositoryGraph('org/repo', 'http://api.test');
 
   const chat = await RepoLensApiService.queryCodeAssistant(
-    { repo_id: 'org/repo', query: 'Where is main?', use_graph: true, top_k: 8 },
+    { repo_id: 'org/repo', query: 'Where is main?', use_graph: true, graph_hop_depth: 3, top_k: 8 },
     'http://api.test'
   );
   assert.equal(chat.ok, true);
@@ -124,8 +124,27 @@ test('service requests use the shared backend paths and chat response contract',
     repo_id: 'org/repo',
     query: 'Where is main?',
     use_graph: true,
+    graph_hop_depth: 3,
     top_k: 8,
   });
+});
+
+test('repository listing tolerates backend cold start without a 4.5 second abort', async () => {
+  const timeoutDelays: number[] = [];
+  const originalSetTimeout = window.setTimeout;
+  window.setTimeout = ((handler: TimerHandler, timeout?: number) => {
+    if (typeof timeout === 'number') timeoutDelays.push(timeout);
+    return 0;
+  }) as typeof window.setTimeout;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ repositories: [] }), { status: 200 });
+
+  try {
+    await RepoLensApiService.listRepositories('http://api.test');
+    assert.deepEqual(timeoutDelays, [15000]);
+  } finally {
+    window.setTimeout = originalSetTimeout;
+  }
 });
 
 test('chat requests allow at least 180 seconds for cold initialization', async () => {

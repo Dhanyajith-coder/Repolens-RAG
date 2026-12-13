@@ -8,6 +8,30 @@ from app.retrieval.vector_search import (
 )
 
 
+def test_embedding_model_loads_only_from_local_cache(monkeypatch):
+    from app.retrieval import vector_search as vector_search_module
+
+    received = {}
+
+    def create_embeddings(**kwargs):
+        received.update(kwargs)
+        return object()
+
+    vector_search_module.get_embeddings.cache_clear()
+    monkeypatch.setattr(
+        vector_search_module,
+        "HuggingFaceEmbeddings",
+        create_embeddings,
+    )
+    try:
+        vector_search_module.get_embeddings()
+    finally:
+        vector_search_module.get_embeddings.cache_clear()
+
+    assert received["model_name"] == settings.embedding_model_name
+    assert received["model_kwargs"] == {"local_files_only": True}
+
+
 def test_vector_search(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "chroma_persist_dir", tmp_path)
     create_vector_database(force_refresh=True)

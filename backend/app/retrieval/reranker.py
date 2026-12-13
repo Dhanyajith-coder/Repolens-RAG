@@ -10,7 +10,10 @@ from app.retrieval.hybrid_search import retrieval_path_bonus
 @lru_cache(maxsize=1)
 def get_reranker_model() -> CrossEncoder:
     """Lazily load and cache the CrossEncoder reranking model."""
-    return CrossEncoder(settings.reranker_model_name)
+    return CrossEncoder(
+        settings.reranker_model_name,
+        local_files_only=True,
+    )
 
 
 def rerank_results(

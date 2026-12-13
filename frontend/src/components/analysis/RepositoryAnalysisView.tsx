@@ -509,10 +509,10 @@ export const RepositoryAnalysisView: React.FC<RepositoryAnalysisViewProps> = ({
       </header>
 
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-        <strong>Demo-only:</strong> repository health scores, AST coverage, module risk scores,
+        <strong>Backend note:</strong> repository health scores, AST coverage, module risk scores,
         and cycle summaries are not provided by the shared backend. Indexed files, chunk and
-        symbol counts, chat, and the architecture graph use live backend data; repository
-        ingestion is unavailable.
+        symbol counts, chat, the architecture graph, and public GitHub ingestion use live backend
+        data.
       </div>
 
       <section

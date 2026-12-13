@@ -68,7 +68,15 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
   const sourceAvailable = loadedFileMatchesCitation && loadedSource.source_available;
   const sourceContent = sourceAvailable ? loadedSource.content : null;
   const indexedChunks = loadedFileMatchesCitation ? loadedSource.chunks : [];
-  const validLineRange = getValidCitationLineRange(citation?.line_range, sourceContent);
+  const selectedChunkMatchesSource = indexedChunks.some(
+    (chunk) => chunk.chunk_id === citation?.chunk_id && chunk.source_lines_match === true
+  );
+  const displayedCitationStatus = sourceAvailable && !selectedChunkMatchesSource
+    ? 'invalid'
+    : citation?.status;
+  const validLineRange = selectedChunkMatchesSource
+    ? getValidCitationLineRange(citation?.line_range, sourceContent)
+    : null;
 
   useEffect(() => {
     if (!citation) return;
@@ -139,23 +147,23 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
                 </span>
                 <span
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border uppercase tracking-[0.12em] ${
-                    citation.status === 'valid'
+                    displayedCitationStatus === 'valid'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                      : citation.status === 'invalid'
+                      : displayedCitationStatus === 'invalid'
                         ? 'border-red-200 bg-red-50 text-red-700'
-                        : citation.status === 'unreferenced'
+                        : displayedCitationStatus === 'unreferenced'
                           ? 'border-slate-200 bg-slate-50 text-slate-600'
                           : 'border-amber-200 bg-amber-50 text-amber-800'
                   }`}
                 >
-                  {citation.status === 'valid' ? (
+                  {displayedCitationStatus === 'valid' ? (
                     <CheckCircle2 className="w-3 h-3" />
-                  ) : citation.status === 'invalid' ? (
+                  ) : displayedCitationStatus === 'invalid' ? (
                     <AlertTriangle className="w-3 h-3" />
                   ) : (
                     <Circle className="w-3 h-3" />
                   )}
-                  <span>{citation.status}</span>
+                  <span>{displayedCitationStatus}</span>
                 </span>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[#334155]">
                   <ShieldCheck className="w-3 h-3 text-[#2563EB]" />
@@ -171,7 +179,9 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
               <div className="text-[11px] font-mono text-[#475569]">
                 {!isLoading && !loadError && loadedFileMatchesCitation && !sourceAvailable
                   ? 'Original source unavailable · indexed ranges are unverified'
-                  : validLineRange
+                  : sourceAvailable && !selectedChunkMatchesSource
+                    ? 'Indexed citation does not match source lines'
+                    : validLineRange
                     ? `Highlighted Lines ${validLineRange[0]}–${validLineRange[1]}`
                     : sourceContent === null && !loadError
                       ? 'Checking line range…'
@@ -197,13 +207,24 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
             </button>
           </div>
 
-          {citation.status === 'invalid' && (
+          {displayedCitationStatus === 'invalid' && (
             <div className="px-6 py-3 bg-red-50 text-red-900 border-b border-red-200 text-xs flex items-center gap-2 shrink-0">
               <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
               <span>
-                <strong className="font-mono uppercase">{citation.status}</strong>{' '}
-                Verify the source directly before relying on it.
+                <strong className="font-mono uppercase">{displayedCitationStatus}</strong>{' '}
+                {sourceAvailable
+                  ? 'The indexed citation does not match the verified source lines.'
+                  : 'Verify the source directly before relying on it.'}
               </span>
+            </div>
+          )}
+
+          {sourceAvailable && !selectedChunkMatchesSource && (
+            <div
+              role="alert"
+              className="px-6 py-3 bg-amber-50 text-amber-950 border-b border-amber-200 text-xs"
+            >
+              The indexed chunk does not match this file at its recorded line range. The source is shown without a citation highlight.
             </div>
           )}
 
