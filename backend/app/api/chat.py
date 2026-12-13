@@ -24,6 +24,7 @@ class ChatRequest(BaseModel):
     top_k: Optional[int] = Field(default=None, ge=1, le=20)
     token_budget: Optional[int] = Field(default=None, ge=100, le=16000)
     use_graph: bool = True
+    graph_hop_depth: int = Field(default=2, ge=1, le=3)
 
 
 def get_rag_pipeline() -> RagPipeline:
@@ -79,6 +80,7 @@ def chat(request: ChatRequest) -> Dict[str, Any]:
         use_graph=request.use_graph,
         history=history,
         condensed_query=condensed_query,
+        graph_hop_depth=request.graph_hop_depth,
     )
     conversation_store.add_turn(
         conversation_id,
@@ -100,11 +102,14 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
             pipeline,
         )
     except ValueError as exc:
+        error_message = str(exc)
+
         async def invalid_generator():
             yield {
                 "event": "error",
-                "data": json.dumps({"error": str(exc), "status_code": 400}),
+                "data": json.dumps({"error": error_message, "status_code": 400}),
             }
+
         return EventSourceResponse(invalid_generator())
 
     async def event_generator():
@@ -117,6 +122,7 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
                 use_graph=request.use_graph,
                 history=history,
                 condensed_query=condensed_query,
+                graph_hop_depth=request.graph_hop_depth,
             )
         except RepoLensError as exc:
             yield {
