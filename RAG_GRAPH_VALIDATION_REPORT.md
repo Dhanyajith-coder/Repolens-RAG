@@ -38,7 +38,7 @@ Team 1's expected reference dataset:
 | Relationships | 2,529 |
 | Files | 87 |
 
-The expected full dataset was not available in this clone. Therefore, its counts and behavior could not be independently validated.
+These counts were initially documented before the combined dataset was available. Subsequent validation against the combined dataset has been completed, with detailed results, observations, and limitations documented in Section 11.
 
 ## 3. Retrieval Validation
 
@@ -219,7 +219,7 @@ Note: Individual test-suite results listed elsewhere in this report overlap with
 2. The expected 762 chunks, 681 symbols and 2,529 relationships could not be verified.
 3. Original source files were unavailable for independent citation line verification.
 4. Retrieval relevance and graph performance at full dataset scale remain unverified.
-5. Integration with Team 1's actual indexed data should be validated once the dataset export is provided.
+5. Combined-dataset validation has been completed. Refer to Section 11 for the detailed results, observations, and limitations.
 
 ## 9. Bugs and Fix Recommendations
 
@@ -241,8 +241,7 @@ Manual validation also confirmed successful keyword, vector and hybrid retrieval
 
 The implementation is ready for further validation against Team 1's actual indexed dataset. This report does not claim that full-dataset integration or production-scale performance has been verified.
 
-**Validation status: PASS — mock dataset and existing automated tests. Full Team 1 dataset validation: PENDING.**
-
+**Validation status: PASS — mock dataset and existing automated tests. Full Team 1 combined-dataset validation: COMPLETED WITH OBSERVATIONS AND LIMITATIONS (see Section 11).**
 
 
 
