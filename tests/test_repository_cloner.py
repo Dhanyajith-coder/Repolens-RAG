@@ -70,18 +70,20 @@ class TestRepositoryCloner(unittest.TestCase):
             self.assertTrue(clone_path.parent.name.startswith("repolens-clone-"))
             self.assertIn("--no-recurse-submodules", clone_kwargs["multi_options"])
             self.assertIn("--depth=1", clone_kwargs["multi_options"])
-            self.assertIn("http.connectTimeout=30", clone_kwargs["multi_options"])
-            self.assertIn("http.lowSpeedLimit=1024", clone_kwargs["multi_options"])
-            self.assertIn("http.lowSpeedTime=30", clone_kwargs["multi_options"])
 
             environment = clone_kwargs["env"]
             self.assertEqual(environment["GIT_ALLOW_PROTOCOL"], "https")
             self.assertEqual(environment["GIT_CONFIG_NOSYSTEM"], "1")
+            self.assertEqual(environment["GIT_CONFIG_COUNT"], "6")
+            self.assertEqual(environment["GIT_CONFIG_VALUE_3"], "30")
+            self.assertEqual(environment["GIT_CONFIG_VALUE_4"], "1024")
+            self.assertEqual(environment["GIT_CONFIG_VALUE_5"], "30")
             self.assertEqual(environment["GIT_CONFIG_VALUE_0"], str(clone_path.parent / "empty-hooks"))
             self.assertEqual(environment["GIT_TEMPLATE_DIR"], str(clone_path.parent / "empty-template"))
             self.assertTrue((clone_path.parent / "empty.gitconfig").is_file())
 
         self.assertFalse(clone_path.parent.exists())
+        cloned_repo.close.assert_called_once()
         preflight.assert_called_once()
         clone_from.assert_called_once()
 

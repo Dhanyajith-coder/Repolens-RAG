@@ -263,7 +263,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Target Backend Stack
             </h2>
             <p className="mt-1.5 text-xs text-[#64748B]">
-              Fixed architecture prepared for Phase 2 backend integration.
+              Current components used for public repository indexing and retrieval.
             </p>
           </div>
 

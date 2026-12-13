@@ -9,7 +9,10 @@ def build_code_graph(repo_id: Optional[str] = None) -> nx.DiGraph:
     """Build a directed code dependency graph using NetworkX from Team 1 schema."""
     data = load_mock_data(repo_id=repo_id)
 
-    graph = nx.DiGraph()
+    # Keep one edge per indexed relationship. A DiGraph silently overwrote
+    # distinct calls/references (or other relationship types) for the same
+    # source and target symbols.
+    graph = nx.MultiDiGraph()
 
     for symbol in data["symbols"]:
         symbol_name = symbol.get("symbol_name") or symbol.get("name", "")
@@ -39,6 +42,7 @@ def build_code_graph(repo_id: Optional[str] = None) -> nx.DiGraph:
         graph.add_edge(
             relationship["source_symbol_id"],
             target_symbol_id,
+            key=relationship.get("relationship_id") or f"relationship_{len(graph.edges)}",
             relationship_id=relationship.get("relationship_id", ""),
             repo_id=relationship.get("repo_id", ""),
             commit_sha=relationship.get("commit_sha", ""),
@@ -59,9 +63,8 @@ def get_related_symbols(
         return []
 
     related: List[Dict[str, Any]] = []
-    for neighbor in graph.successors(symbol_id):
+    for _, neighbor, edge_data in graph.out_edges(symbol_id, data=True):
         node_data = graph.nodes[neighbor]
-        edge_data = graph.edges[symbol_id, neighbor]
         related.append(
             {
                 "symbol_id": neighbor,

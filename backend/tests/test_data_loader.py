@@ -1,6 +1,6 @@
 import json
 
-from app.config import Settings, settings
+from app.config import PROJECT_DIR, Settings, _default_data_dir, settings
 from app.retrieval.data_loader import list_repositories, load_mock_data
 
 
@@ -105,3 +105,26 @@ def test_data_dir_can_be_selected_from_environment(tmp_path, monkeypatch):
     configured = Settings(_env_file=None)
 
     assert configured.data_dir == tmp_path
+
+
+def test_default_data_dir_prefers_combined_export_when_present(tmp_path):
+    combined_dir = tmp_path / "integration_output_combined"
+    combined_dir.mkdir()
+    (tmp_path / "backend" / "data").mkdir(parents=True)
+
+    assert _default_data_dir(tmp_path) == combined_dir.resolve()
+
+
+def test_default_data_dir_falls_back_to_backend_data(tmp_path):
+    fallback_dir = tmp_path / "backend" / "data"
+    fallback_dir.mkdir(parents=True)
+
+    assert _default_data_dir(tmp_path) == fallback_dir.resolve()
+
+
+def test_relative_data_dir_resolves_from_repository_root(monkeypatch):
+    monkeypatch.setenv("DATA_DIR", "integration_output_combined")
+
+    configured = Settings(_env_file=None)
+
+    assert configured.data_dir == (PROJECT_DIR / "integration_output_combined").resolve()

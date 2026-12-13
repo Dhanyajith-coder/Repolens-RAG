@@ -1,0 +1,13 @@
+.git/
+.venv/
+frontend/node_modules/
+frontend/dist/
+backend/.pytest_cache/
+backend/chroma_db/
+backend/indexed_repositories/
+backend/conversations.db
+integration_output_combined/
+integration_output_repolens/
+RepoLens_Dataset.zip
+**/__pycache__/
+**/*.py[cod]

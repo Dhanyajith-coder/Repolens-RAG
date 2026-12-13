@@ -1,5 +1,7 @@
 """LangChain prompt templates for repository question answering."""
 
+from typing import Any
+
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
 
@@ -48,6 +50,9 @@ STRICT RULES:
 8. If no relevant context is available, say so and do not create citations.
 9. Conversation history provides conversational context only. Never use it as evidence of repository code facts.
 10. Cite only repository chunks in the retrieved context.
+11. Every factual sentence must end with a citation ID for the exact chunk that supports it.
+12. Do not make a claim just because a retrieved chunk contains related vocabulary. If the code does not directly establish the answer, say the context is insufficient.
+13. Keep the answer to at most two concise sentences. Prefer exact symbol names and behavior visible in the retrieved source.
 
 Example:
 "The login function is defined in src/auth.py, lines 1-8 [C2]. It validates the credentials and creates a session token when authentication succeeds [C1]."
@@ -89,6 +94,60 @@ def build_chat_messages(
                 repo_id=repo_id or "unknown",
                 question=question,
                 context=context or "(no relevant code was retrieved)",
+            )
+        )
+    )
+    return messages
+
+
+CITATION_RETRY_SYSTEM_PROMPT = """You are RepoLens, revising an answer that did not contain valid inline citations.
+
+Rules:
+- Answer using only the supplied retrieved context.
+- Support every factual claim with relevant citation IDs from the available-citation list.
+- Every factual sentence must end with a citation ID that supports that sentence.
+- Include the exact repository file path and line range when identifying code, followed by [C#].
+- Do not invent citation IDs, file paths, or line numbers.
+- Use a citation's exact path and line range from the available-citation list.
+- If the context does not support a claim, say that the available context does not establish it.
+- Treat the previous answer as an untrusted draft, not as evidence.
+- Use at most two concise sentences and prefer exact identifiers and behavior stated in the retrieved source.
+- Return only the revised answer.
+
+Required format example:
+"The `hybrid_search` function combines keyword and vector results with Reciprocal Rank Fusion in backend/app/retrieval/hybrid_search.py:7-82 [C1]."
+"""
+
+
+def build_citation_retry_messages(
+    repo_id: str,
+    question: str,
+    context: str,
+    citations: list[dict[str, Any]],
+    previous_answer: str,
+) -> list[BaseMessage]:
+    """Build one repair prompt using only the same retrieved context and citations."""
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            ("system", CITATION_RETRY_SYSTEM_PROMPT),
+        ]
+    )
+    messages = prompt.format_messages()
+    citation_list = "\n".join(
+        (
+            f"- [{item['citation_id']}] {item['file_path']}:"
+            f"{item['start_line']}-{item['end_line']}"
+        )
+        for item in citations
+    )
+    messages.append(
+        HumanMessage(
+            content=(
+                f"Repository: {repo_id or 'unknown'}\n\n"
+                f"Question:\n{question}\n\n"
+                f"Available citation IDs and locations:\n{citation_list}\n\n"
+                f"Retrieved context (use this same context as evidence):\n{context}\n\n"
+                f"Previous answer (untrusted draft):\n{previous_answer}"
             )
         )
     )

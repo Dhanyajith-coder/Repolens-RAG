@@ -3,13 +3,14 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Circle,
   FileCode2,
   Network,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import { redactSecrets } from '../data/demoSourceFiles';
-import { RepoLensApiService } from '../services/api';
+import { RepoLensApiService, type BackendFileContent } from '../services/api';
 import { StructuredCitation } from '../types/repolens';
 
 interface CodeViewerDrawerProps {
@@ -57,18 +58,25 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
   onInspectInGraph,
 }) => {
   const firstHighlightedLineRef = useRef<HTMLDivElement>(null);
-  const [loadedSource, setLoadedSource] = useState<{
-    repoId: string;
-    filePath: string;
-    content: string;
-  } | null>(null);
+  const [loadedSource, setLoadedSource] = useState<
+    (BackendFileContent & { repoId: string; filePath: string }) | null
+  >(null);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const sourceContent =
-    loadedSource?.repoId === repoId && loadedSource.filePath === citation?.file_path
-      ? loadedSource.content
-      : null;
-  const validLineRange = getValidCitationLineRange(citation?.line_range, sourceContent);
+  const loadedFileMatchesCitation =
+    loadedSource?.repoId === repoId && loadedSource.filePath === citation?.file_path;
+  const sourceAvailable = loadedFileMatchesCitation && loadedSource.source_available;
+  const sourceContent = sourceAvailable ? loadedSource.content : null;
+  const indexedChunks = loadedFileMatchesCitation ? loadedSource.chunks : [];
+  const selectedChunkMatchesSource = indexedChunks.some(
+    (chunk) => chunk.chunk_id === citation?.chunk_id && chunk.source_lines_match === true
+  );
+  const displayedCitationStatus = sourceAvailable && !selectedChunkMatchesSource
+    ? 'invalid'
+    : citation?.status;
+  const validLineRange = selectedChunkMatchesSource
+    ? getValidCitationLineRange(citation?.line_range, sourceContent)
+    : null;
 
   useEffect(() => {
     if (!citation) return;
@@ -80,9 +88,9 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
       .then((response) => {
         if (isCurrent) {
           setLoadedSource({
+            ...response,
             repoId,
             filePath: citation.file_path,
-            content: response.content,
           });
         }
       })
@@ -139,17 +147,23 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
                 </span>
                 <span
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border uppercase tracking-[0.12em] ${
-                    citation.status === 'valid'
+                    displayedCitationStatus === 'valid'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                      : 'border-red-200 bg-red-50 text-red-700'
+                      : displayedCitationStatus === 'invalid'
+                        ? 'border-red-200 bg-red-50 text-red-700'
+                        : displayedCitationStatus === 'unreferenced'
+                          ? 'border-slate-200 bg-slate-50 text-slate-600'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
                   }`}
                 >
-                  {citation.status === 'valid' ? (
+                  {displayedCitationStatus === 'valid' ? (
                     <CheckCircle2 className="w-3 h-3" />
-                  ) : (
+                  ) : displayedCitationStatus === 'invalid' ? (
                     <AlertTriangle className="w-3 h-3" />
+                  ) : (
+                    <Circle className="w-3 h-3" />
                   )}
-                  <span>{citation.status}</span>
+                  <span>{displayedCitationStatus}</span>
                 </span>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[#334155]">
                   <ShieldCheck className="w-3 h-3 text-[#2563EB]" />
@@ -163,11 +177,15 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
               </div>
 
               <div className="text-[11px] font-mono text-[#475569]">
-                {validLineRange
-                  ? `Highlighted Lines ${validLineRange[0]}–${validLineRange[1]}`
-                  : sourceContent === null && !loadError
-                    ? 'Checking line range…'
-                    : 'Line range unavailable'}{' '}
+                {!isLoading && !loadError && loadedFileMatchesCitation && !sourceAvailable
+                  ? 'Original source unavailable · indexed ranges are unverified'
+                  : sourceAvailable && !selectedChunkMatchesSource
+                    ? 'Indexed citation does not match source lines'
+                    : validLineRange
+                    ? `Highlighted Lines ${validLineRange[0]}–${validLineRange[1]}`
+                    : sourceContent === null && !loadError
+                      ? 'Checking line range…'
+                      : 'Line range unavailable'}{' '}
                 · Commit {commitSha.slice(0, 12)} ·{' '}
                 {language}
                 {(redactedSource?.redactedCount || 0) > 0 && (
@@ -189,13 +207,24 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
             </button>
           </div>
 
-          {citation.status !== 'valid' && (
+          {displayedCitationStatus === 'invalid' && (
             <div className="px-6 py-3 bg-red-50 text-red-900 border-b border-red-200 text-xs flex items-center gap-2 shrink-0">
               <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
               <span>
-                <strong className="font-mono uppercase">{citation.status}</strong>{' '}
-                Verify the source directly before relying on it.
+                <strong className="font-mono uppercase">{displayedCitationStatus}</strong>{' '}
+                {sourceAvailable
+                  ? 'The indexed citation does not match the verified source lines.'
+                  : 'Verify the source directly before relying on it.'}
               </span>
+            </div>
+          )}
+
+          {sourceAvailable && !selectedChunkMatchesSource && (
+            <div
+              role="alert"
+              className="px-6 py-3 bg-amber-50 text-amber-950 border-b border-amber-200 text-xs"
+            >
+              The indexed chunk does not match this file at its recorded line range. The source is shown without a citation highlight.
             </div>
           )}
 
@@ -206,6 +235,44 @@ export const CodeViewerDrawer: React.FC<CodeViewerDrawerProps> = ({
                 <div className="p-5 text-slate-300">Loading file content…</div>
               ) : loadError ? (
                 <div role="alert" className="p-5 text-red-300">{loadError}</div>
+              ) : loadedFileMatchesCitation && !sourceAvailable ? (
+                <div className="space-y-4 p-4">
+                  <div
+                    role="status"
+                    className="rounded-lg border border-amber-700/70 bg-amber-950/60 p-3 text-amber-100"
+                  >
+                    The original source file is unavailable. These indexed excerpts do not verify the recorded line ranges.
+                  </div>
+                  {indexedChunks.map((chunk) => {
+                    const excerpt = redactSecrets(chunk.content);
+                    const storedLineCount =
+                      chunk.content.length === 0
+                        ? 0
+                        : chunk.content.split(/\r?\n/).length -
+                          (/\r?\n$/.test(chunk.content) ? 1 : 0);
+                    const declaredLineCount = chunk.end_line - chunk.start_line + 1;
+                    const isSelectedChunk = chunk.chunk_id === citation.chunk_id;
+
+                    return (
+                      <section
+                        key={chunk.chunk_id}
+                        className={`overflow-hidden rounded-lg border ${
+                          isSelectedChunk
+                            ? 'border-sky-500/80'
+                            : 'border-slate-700/80'
+                        }`}
+                      >
+                        <div className="border-b border-slate-700/80 bg-[#0B1220] px-3 py-2 text-[10px] text-slate-300">
+                          {chunk.chunk_id} · recorded L{chunk.start_line}–{chunk.end_line} ·{' '}
+                          {storedLineCount} stored lines for {declaredLineCount} declared lines
+                        </div>
+                        <pre className="overflow-x-auto p-3 text-slate-200">
+                          <code>{excerpt.sanitized || ' '}</code>
+                        </pre>
+                      </section>
+                    );
+                  })}
+                </div>
               ) : (
                 lines.map((lineText, idx) => {
                 const lineNumber = idx + 1;

@@ -22,6 +22,7 @@ cloned_repos/
 # ChromaDB storage
 chroma_data/
 backend/chroma_db/
+backend/indexed_repositories/
 
 # Local databases
 *.db
@@ -40,3 +41,6 @@ Thumbs.db
 # Frontend dependencies and build output
 /frontend/node_modules/
 /frontend/dist/
+
+# Dataset archive (large binary — do not commit)
+RepoLens_Dataset.zip

@@ -20,7 +20,12 @@ from app.services.rag_pipeline import RagPipeline
 
 class FakeLLM:
     def generate(self, messages):
-        return "The authenticate function returns its input in src/service.py:1-2 [C1]."
+        # The answer must cite terms present in the evidence chunk
+        # (def authenticate(user): return user) so the lexical-support
+        # validator accepts it.  "authenticate" and "user" both appear in
+        # the chunk content; that satisfies the ≥2-match / ≥35% threshold.
+        # Using a single clause (no "and") avoids per-clause splitting issues.
+        return "The authenticate function in src/service.py:1-2 [C1] returns user."
 
 
 def test_exported_repository_flows_through_backend_to_cited_answer(

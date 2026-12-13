@@ -1,6 +1,7 @@
 import {
   PipelineStage,
   PipelineErrorState,
+  CitationValidation,
   RepositoryInfo,
   StructuredCitation,
 } from '../types/repolens';
@@ -24,6 +25,7 @@ export interface BackendHealthResponse {
 
 export interface BackendRepository {
   repo_id: string;
+  url?: string;
   commit_sha: string;
   chunk_count: number;
   symbol_count: number;
@@ -36,6 +38,22 @@ export interface AnalyzeRepoResponse {
   job_id: string;
   repository: RepositoryInfo;
   stages: PipelineStage[];
+}
+
+export interface RepositoryIngestionResponse {
+  job_id: string;
+  repository: BackendRepository;
+  message: string;
+}
+
+export class BackendRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = 'BackendRequestError';
+  }
 }
 
 export interface BackendRepositoryFile {
@@ -53,8 +71,16 @@ export interface BackendRepositoryFile {
 export interface BackendFileContent {
   repo_id: string;
   file_path: string;
-  total_lines: number;
+  source_available: boolean;
+  total_lines: number | null;
   content: string;
+  chunks: {
+    chunk_id: string;
+    start_line: number;
+    end_line: number;
+    content: string;
+    source_lines_match?: boolean;
+  }[];
 }
 
 export interface BackendGraphResponse {
@@ -95,6 +121,7 @@ export interface RagQueryRequest {
   top_k?: number;
   token_budget?: number;
   use_graph?: boolean;
+  graph_hop_depth?: 1 | 2 | 3;
 }
 
 export interface BackendChatCitation {
@@ -110,6 +137,7 @@ export interface BackendChatCitation {
 export interface RagQueryResponse {
   answer: string;
   citations: StructuredCitation[];
+  validation?: CitationValidation;
   conversation_id?: string;
 }
 
@@ -126,17 +154,18 @@ export function buildApiUrl(baseUrl: string, endpointPath: string): string {
 export function normalizeChatResponse(payload: {
   answer: string;
   citations?: BackendChatCitation[];
-  validation?: {
-    valid?: boolean;
-    referenced?: string[];
-  };
+  validation?: CitationValidation;
   conversation_id?: string;
 }): RagQueryResponse {
   const referencedIds = new Set(payload.validation?.referenced || []);
+  const hasValidationResult =
+    typeof payload.validation?.valid === 'boolean' &&
+    Array.isArray(payload.validation.referenced);
 
   return {
     answer: payload.answer,
     conversation_id: payload.conversation_id,
+    validation: payload.validation,
     citations: (payload.citations || []).map((citation) => {
       const citationId = citation.citation_id || '';
       const startLine = citation.start_line;
@@ -151,13 +180,19 @@ export function normalizeChatResponse(payload: {
           ? [startLine, endLine] as [number, number]
           : null;
 
+      const status = !hasValidationResult
+        ? 'unverified'
+        : !referencedIds.has(citationId)
+          ? 'unreferenced'
+          : payload.validation?.valid
+            ? 'valid'
+            : 'invalid';
+
       return {
         chunk_id: citation.chunk_id || citationId,
         file_path: citation.file_path,
         line_range: lineRange,
-        status: payload.validation?.valid === true && referencedIds.has(citationId)
-          ? 'valid'
-          : 'unverified',
+        status,
         symbol: citation.symbol_name || undefined,
       };
     }),
@@ -198,8 +233,8 @@ export function validateRepoUrlSecurity(rawInput: string): {
     };
   }
 
-  // Allow owner/repo shorthand
-  if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(trimmed)) {
+  // Allow owner/repo shorthand; match GitHub's owner/repository character limits.
+  if (/^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}\/[a-zA-Z0-9._-]{1,100}$/.test(trimmed)) {
     return {
       ok: true,
       normalizedUrl: `https://github.com/${trimmed.replace(/\.git$/, '')}`,
@@ -245,8 +280,30 @@ export function validateRepoUrlSecurity(rawInput: string): {
       };
     }
 
-    const parts = parsed.pathname.split('/').filter(Boolean);
-    if (parts.length < 2) {
+    const authority = trimmed.match(/^https:\/\/([^/?#]*)/i)?.[1] || '';
+    if (
+      parsed.username ||
+      parsed.password ||
+      authority.includes(':') ||
+      trimmed.includes('?') ||
+      trimmed.includes('#') ||
+      trimmed.includes('%')
+    ) {
+      return {
+        ok: false,
+        error: {
+          code: 'ssrf_blocked',
+          title: 'Invalid GitHub URL',
+          message: 'Credentials, ports, query strings, fragments, and encoded URLs are not allowed.',
+        },
+      };
+    }
+
+    const repositoryPath = parsed.pathname.endsWith('/')
+      ? parsed.pathname.slice(0, -1)
+      : parsed.pathname;
+    const parts = repositoryPath.slice(1).split('/');
+    if (parts.length !== 2) {
       return {
         ok: false,
         error: {
@@ -257,9 +314,23 @@ export function validateRepoUrlSecurity(rawInput: string): {
       };
     }
 
+    const owner = parts[0];
+    const repository = parts[1].replace(/\.git$/i, '');
+    if (!/^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$/.test(owner) ||
+        !/^[a-zA-Z0-9._-]{1,100}$/.test(repository) || repository === '.' || repository === '..') {
+      return {
+        ok: false,
+        error: {
+          code: 'ssrf_blocked',
+          title: 'Invalid GitHub URL',
+          message: 'GitHub repository URL must contain a valid owner and repository name.',
+        },
+      };
+    }
+
     return {
       ok: true,
-      normalizedUrl: `https://github.com/${parts[0]}/${parts[1].replace(/\.git$/, '')}`,
+      normalizedUrl: `https://github.com/${owner}/${repository}`,
     };
   } catch {
     return {
@@ -290,7 +361,24 @@ async function requestWithTimeout<T>(
       },
     });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      const responseBody = await response.text();
+      let message = `HTTP ${response.status}: ${response.statusText}`;
+      if (responseBody) {
+        try {
+          const payload = JSON.parse(responseBody) as { detail?: unknown };
+          if (typeof payload.detail === 'string' && payload.detail.trim()) {
+            message = payload.detail;
+          } else if (typeof payload.detail === 'object' && payload.detail !== null) {
+            const detailMessage = (payload.detail as { message?: unknown }).message;
+            if (typeof detailMessage === 'string' && detailMessage.trim()) {
+              message = detailMessage;
+            }
+          }
+        } catch {
+          message = responseBody;
+        }
+      }
+      throw new BackendRequestError(message, response.status);
     }
     return (await response.json()) as T;
   } finally {
@@ -337,7 +425,8 @@ export const RepoLensApiService = {
   async listRepositories(baseUrl = DEFAULT_API_BASE): Promise<BackendRepository[]> {
     const data = await requestWithTimeout<{ repositories: BackendRepository[] }>(
       buildApiUrl(baseUrl, '/api/repos'),
-      { method: 'GET' }
+      { method: 'GET' },
+      15000
     );
     return data.repositories;
   },
@@ -375,16 +464,22 @@ export const RepoLensApiService = {
     );
   },
 
-  async repositoryAnalysisUnavailable(): Promise<{
-    ok: boolean;
-    data?: AnalyzeRepoResponse;
-    error: string;
-    errorCode?: PipelineErrorState['code'];
-  }> {
-    return {
-      ok: false,
-      error: 'Repository analysis is unavailable: the shared backend does not implement ingestion.',
-    };
+  async ingestRepository(
+    repoUrl: string,
+    ref?: string,
+    baseUrl = DEFAULT_API_BASE
+  ): Promise<RepositoryIngestionResponse> {
+    return requestWithTimeout<RepositoryIngestionResponse>(
+      buildApiUrl(baseUrl, '/api/repos/ingest'),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          repo_url: repoUrl,
+          ref: ref?.trim() || null,
+        }),
+      },
+      600000
+    );
   },
 
   async queryCodeAssistant(
@@ -395,7 +490,7 @@ export const RepoLensApiService = {
       const response = await requestWithTimeout<{
         answer: string;
         citations?: BackendChatCitation[];
-        validation?: { valid?: boolean; referenced?: string[] };
+        validation?: CitationValidation;
         conversation_id?: string;
       }>(
         buildApiUrl(baseUrl, '/api/chat'),
@@ -403,7 +498,7 @@ export const RepoLensApiService = {
           method: 'POST',
           body: JSON.stringify(payload),
         },
-        60000
+        180000
       );
       return { ok: true, data: normalizeChatResponse(response) };
     } catch (err) {

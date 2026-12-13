@@ -5,12 +5,17 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.errors import RepoLensError
 from app.services.citations import validate_citations
 from app.services.conversation_store import ConversationStore
 from app.services.llm_client import OllamaLLMClient
-from app.services.rag_pipeline import NO_CONTEXT_ANSWER, RagPipeline
+from app.services.rag_pipeline import (
+    INSUFFICIENT_EVIDENCE_ANSWER,
+    NO_CONTEXT_ANSWER,
+    RagPipeline,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Chat & LLM"])
@@ -24,6 +29,7 @@ class ChatRequest(BaseModel):
     top_k: Optional[int] = Field(default=None, ge=1, le=20)
     token_budget: Optional[int] = Field(default=None, ge=100, le=16000)
     use_graph: bool = True
+    graph_hop_depth: int = Field(default=2, ge=1, le=3)
 
 
 def get_rag_pipeline() -> RagPipeline:
@@ -77,6 +83,7 @@ def chat(request: ChatRequest) -> Dict[str, Any]:
         top_k=request.top_k,
         token_budget=request.token_budget,
         use_graph=request.use_graph,
+        graph_hop_depth=request.graph_hop_depth,
         history=history,
         condensed_query=condensed_query,
     )
@@ -94,27 +101,35 @@ def chat(request: ChatRequest) -> Dict[str, Any]:
 async def chat_stream(request: ChatRequest) -> EventSourceResponse:
     """Stream a RAG answer via Server-Sent Events (SSE)."""
     pipeline = get_rag_pipeline()
-    try:
-        conversation_id, history, condensed_query = prepare_conversation(
-            request,
-            pipeline,
-        )
-    except ValueError as exc:
-        async def invalid_generator():
+
+    async def event_generator():
+        try:
+            # Conversation setup may synchronously call Ollama to condense a
+            # follow-up. Keep it off the ASGI event loop as well as retrieval.
+            conversation_id, history, condensed_query = await run_in_threadpool(
+                prepare_conversation,
+                request,
+                pipeline,
+            )
+        except ValueError as exc:
             yield {
                 "event": "error",
                 "data": json.dumps({"error": str(exc), "status_code": 400}),
             }
-        return EventSourceResponse(invalid_generator())
+            return
 
-    async def event_generator():
         try:
-            prepared = pipeline.prepare(
+            # FTS construction, embeddings, reranking, and graph traversal are
+            # synchronous CPU/model work. Running them inline stalls every
+            # other request handled by this async SSE endpoint.
+            prepared = await run_in_threadpool(
+                pipeline.prepare,
                 query=request.query,
                 repo_id=request.repo_id,
                 top_k=request.top_k,
                 token_budget=request.token_budget,
                 use_graph=request.use_graph,
+                graph_hop_depth=request.graph_hop_depth,
                 history=history,
                 condensed_query=condensed_query,
             )
@@ -201,6 +216,16 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
             return
 
         full_answer = "".join(parts)
+        if full_answer == INSUFFICIENT_EVIDENCE_ANSWER:
+            citations = []
+            validation = validate_citations(full_answer, [], repo_id=request.repo_id)
+        else:
+            validation = validate_citations(
+                full_answer,
+                citations,
+                evidence_chunks=prepared.get("selected_chunks") or [],
+                repo_id=request.repo_id,
+            )
         try:
             conversation_store.add_turn(
                 conversation_id,
@@ -224,7 +249,7 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
                     "query": request.query,
                     "condensed_query": condensed_query,
                     "citations": citations,
-                    "validation": validate_citations(full_answer, citations),
+                    "validation": validation,
                     "budget": budget,
                 }
             ),

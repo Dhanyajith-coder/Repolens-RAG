@@ -1,5 +1,5 @@
 
-FROM python:3.14-slim
+FROM python:3.11-slim
 
 WORKDIR /app
 
@@ -8,17 +8,23 @@ ENV PYTHONUNBUFFERED=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
+    git \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY backend/requirements.txt ./requirements.txt
 
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt
 
-COPY app ./app
-COPY data ./data
+COPY backend/app ./app
+COPY backend/data ./data
+COPY ingestion ./ingestion
+COPY analysis ./analysis
+COPY chunking ./chunking
+COPY storage ./storage
 
 RUN mkdir -p /app/chroma_db
+ENV DATA_DIR=/app/data
 
 EXPOSE 8000
 
