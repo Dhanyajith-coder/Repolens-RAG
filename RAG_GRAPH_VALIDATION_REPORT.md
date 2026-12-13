@@ -213,35 +213,42 @@ No test failures occurred.
 
 Note: Individual test-suite results listed elsewhere in this report overlap with the full suite and should not be added together as unique tests.
 
+
 ## 8. Limitations and Pending Validation
 
-1. The available dataset contains mock records rather than Team 1's expected full indexed dataset.
-2. The expected 762 chunks, 681 symbols and 2,529 relationships could not be verified.
-3. Original source files were unavailable for independent citation line verification.
-4. Retrieval relevance and graph performance at full dataset scale remain unverified.
-5. Combined-dataset validation has been completed. Refer to Section 11 for the detailed results, observations, and limitations.
+1. Validation against Team 1's combined indexed dataset has been completed. The dataset counts and validation results are documented in Section 11.
+2. The combined dataset contains 762 chunks, 681 symbols and 2,529 relationships. These counts were verified during the validation documented in Section 11.
+3. Original repository source files were not independently checked to verify citation line ranges.
+4. Retrieval relevance and graph behaviour require further evaluation, particularly regarding the 43 collapsed source-target relationship pairs and 578 null relationship targets.
+5. Actual CrossEncoder reranker behaviour, full LLM answer generation and production-scale performance remain pending validation.
+6. Embedding-model provenance has not been independently verified.
 
 ## 9. Bugs and Fix Recommendations
 
-No reproducible application-code bugs were confirmed during the current validation.
+No reproducible application-code bugs were confirmed during the validation.
 
-Recommended follow-up checks:
+Recommended follow-up improvements and checks:
 
-- Repeat retrieval tests using Team 1's actual indexed dataset.
-- Verify citation paths and line numbers against original repository files.
-- Measure indexing and retrieval performance on the full dataset.
-- Verify graph-assisted symbol mapping with actual indexed symbols.
-- Repeat API tests against the integrated backend.
+- Improve retrieval relevance and evaluate the quality of retrieved code chunks.
+- Investigate the 43 collapsed source-target relationship pairs and 578 null relationship targets identified during graph construction.
+- Verify embedding-model provenance for the existing vector database.
+- Independently validate actual CrossEncoder reranker behaviour and ranking quality.
+- Validate full LLM answer generation using the combined indexed dataset.
+- Evaluate indexing, retrieval and graph performance at production scale.
+- Independently verify citation paths and line ranges against the original repository source files.
 
 ## 10. Final Conclusion
 
 The existing mock-data implementation passed all 80 backend automated tests.
 
-Manual validation also confirmed successful keyword, vector and hybrid retrieval, graph construction, dependency exploration, change impact analysis and invalid-input handling.
+Manual validation and targeted tests also confirmed successful keyword, vector and hybrid retrieval, graph construction, dependency exploration, change impact analysis and invalid-input handling.
 
-The implementation is ready for further validation against Team 1's actual indexed dataset. This report does not claim that full-dataset integration or production-scale performance has been verified.
+Validation against Team 1's actual combined indexed dataset has been completed. The results, observations and remaining limitations are documented in Section 11.
 
-**Validation status: PASS — mock dataset and existing automated tests. Full Team 1 combined-dataset validation: COMPLETED WITH OBSERVATIONS AND LIMITATIONS (see Section 11).**
+The completed validation does not imply that every component has been independently verified or that production readiness has been established.
+
+**Validation status: PASS — mock dataset and existing automated tests. Actual combined-dataset validation: COMPLETED WITH OBSERVATIONS AND LIMITATIONS (see Section 11).**
+
 
 
 
