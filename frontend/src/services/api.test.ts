@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import {
+  BackendRequestError,
   buildApiUrl,
   normalizeChatResponse,
   RepoLensApiService,
+  validateRepoUrlSecurity,
 } from './api';
 
 const originalFetch = globalThis.fetch;
@@ -19,6 +21,25 @@ test('buildApiUrl joins API paths without adding the legacy prefix', () => {
     buildApiUrl('http://localhost:8000/api/v1', '/api/repos'),
     'http://localhost:8000/api/repos'
   );
+});
+
+test('GitHub URL validation matches the backend repository URL shape', () => {
+  assert.equal(
+    validateRepoUrlSecurity('https://github.com/pallets/itsdangerous.git/').normalizedUrl,
+    'https://github.com/pallets/itsdangerous'
+  );
+  for (const invalidUrl of [
+    'https://github.com/pallets/itsdangerous/tree/main',
+    'https://github.com//pallets/itsdangerous',
+    'https://user@github.com/pallets/itsdangerous',
+    'https://github.com:443/pallets/itsdangerous',
+    'https://github.com/pallets/itsdangerous?tab=readme',
+    'https://github.com/pallets/itsdangerous?',
+    'https://github.com/pallets/itsdangerous#',
+    'https://github.com/pallets/itsdangerous%2fother',
+  ]) {
+    assert.equal(validateRepoUrlSecurity(invalidUrl).ok, false, invalidUrl);
+  }
 });
 
 test('service requests use the shared backend paths and chat response contract', async () => {
@@ -105,6 +126,93 @@ test('service requests use the shared backend paths and chat response contract',
     use_graph: true,
     top_k: 8,
   });
+});
+
+test('chat requests allow at least 180 seconds for cold initialization', async () => {
+  const timeoutDelays: number[] = [];
+  const originalSetTimeout = window.setTimeout;
+  window.setTimeout = ((handler: TimerHandler, timeout?: number) => {
+    if (typeof timeout === 'number') timeoutDelays.push(timeout);
+    return 0;
+  }) as typeof window.setTimeout;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ answer: 'Ready.', citations: [] }), { status: 200 });
+
+  try {
+    const response = await RepoLensApiService.queryCodeAssistant(
+      { repo_id: 'org/repo', query: 'Where is main?' },
+      'http://api.test'
+    );
+
+    assert.equal(response.ok, true);
+    assert.ok(timeoutDelays.includes(180000));
+  } finally {
+    window.setTimeout = originalSetTimeout;
+  }
+});
+
+test('repository ingestion sends the URL and allows time for indexing', async () => {
+  let requestUrl = '';
+  let requestInit: RequestInit | undefined;
+  const timeoutDelays: number[] = [];
+  const originalSetTimeout = window.setTimeout;
+  window.setTimeout = ((handler: TimerHandler, timeout?: number) => {
+    if (typeof timeout === 'number') timeoutDelays.push(timeout);
+    return 0;
+  }) as typeof window.setTimeout;
+  globalThis.fetch = async (input, init) => {
+    requestUrl = String(input);
+    requestInit = init;
+    return new Response(
+      JSON.stringify({
+        job_id: 'job-1',
+        repository: {
+          repo_id: 'owner/repo',
+          url: 'https://github.com/owner/repo',
+          commit_sha: 'abc123',
+          chunk_count: 2,
+          symbol_count: 1,
+          relationship_count: 0,
+          file_count: 1,
+          files: ['src/main.py'],
+        },
+        message: 'Indexed owner/repo.',
+      }),
+      { status: 201 }
+    );
+  };
+
+  try {
+    const result = await RepoLensApiService.ingestRepository(
+      'https://github.com/owner/repo',
+      'main',
+      'http://api.test'
+    );
+    assert.equal(result.repository.repo_id, 'owner/repo');
+    assert.equal(new URL(requestUrl).pathname, '/api/repos/ingest');
+    assert.deepEqual(JSON.parse(String(requestInit?.body)), {
+      repo_url: 'https://github.com/owner/repo',
+      ref: 'main',
+    });
+    assert.ok(timeoutDelays.includes(600000));
+  } finally {
+    window.setTimeout = originalSetTimeout;
+  }
+});
+
+test('repository ingestion surfaces backend validation details', async () => {
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ detail: 'No Python source files were found.' }), {
+      status: 422,
+    });
+
+  await assert.rejects(
+    RepoLensApiService.ingestRepository('https://github.com/owner/repo', undefined, 'http://api.test'),
+    (error: unknown) =>
+      error instanceof BackendRequestError &&
+      error.status === 422 &&
+      error.message === 'No Python source files were found.'
+  );
 });
 
 test('referenced citations are valid and unused retrieved citations are unreferenced', () => {

@@ -45,6 +45,7 @@ import {
 import { buildFallbackRepositoryInfo, normalizeGitHubUrl } from './data/repoPresets';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import {
+  BackendRequestError,
   BackendRepository,
   BackendHealthResponse,
   RepoLensApiService,
@@ -89,7 +90,7 @@ function mapBackendRepository(repository: BackendRepository): RepositoryInfo {
     id: repository.repo_id,
     name,
     owner: nameParts.length > 0 ? owner : 'Backend',
-    url: '',
+    url: repository.url || '',
     defaultBranch: 'indexed',
     selectedRef: {
       type: 'commit',
@@ -143,6 +144,7 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const jobTimersRef = useRef<number[]>([]);
+  const ingestionRequestRef = useRef(0);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const [pipelineStages, setPipelineStages] = useState<PipelineStage[]>(OVERVIEW_PROGRESS_STAGES);
@@ -281,6 +283,8 @@ export default function App() {
   });
 
   const handleUpdateTarget = useCallback((url: string, refOption: RepoRefOption) => {
+    ingestionRequestRef.current += 1;
+    setIsAnalyzing(false);
     const normalized = normalizeGitHubUrl(url) || url;
     const { repository, summaryNote } = buildFallbackRepositoryInfo(
       normalized,
@@ -303,6 +307,8 @@ export default function App() {
   }, []);
 
   const handleSelectBackendRepository = useCallback((repository: BackendRepository) => {
+    ingestionRequestRef.current += 1;
+    setIsAnalyzing(false);
     setActiveRepo(mapBackendRepository(repository));
     setAnalysisSummaryNote('Repository metadata and indexed files are loaded from the backend.');
     setJobState((current) => ({
@@ -325,11 +331,118 @@ export default function App() {
       options?: { accessToken?: string; simulateError?: PipelineErrorCode }
     ) => {
       if (!options?.simulateError) {
-        showToast('Repository analysis is demo-only; ingestion is not available in the shared backend.');
+        clearJobTimers();
+        const requestId = ++ingestionRequestRef.current;
+        const jobId = `job_${Math.random().toString(16).slice(2, 10)}`;
+        const securityCheck = validateRepoUrlSecurity(rawOrNormalizedUrl);
+        if (!securityCheck.ok || !securityCheck.normalizedUrl) {
+          if (requestId === ingestionRequestRef.current) setIsAnalyzing(false);
+          setJobState({
+            job_id: jobId,
+            status: 'failed',
+            current_stage: 'GitHub URL validation failed',
+            progress_pct: 0,
+            commit_sha: 'Not available',
+            started_at: 'Just now',
+            error: securityCheck.error
+              ? { ...securityCheck.error, job_id: jobId }
+              : {
+                  code: 'ssrf_blocked',
+                  title: 'Invalid GitHub URL',
+                  message: 'Enter a public https://github.com/owner/repository URL.',
+                  job_id: jobId,
+                },
+          });
+          return;
+        }
+
+        const cleanRef = refValue.trim() || undefined;
+        setIsAnalyzing(true);
+        setJobState({
+          job_id: jobId,
+          status: 'pending',
+          current_stage: 'Validating repository and resolving ref',
+          progress_pct: 10,
+          commit_sha: 'Resolving...',
+          started_at: 'Just now',
+          error: null,
+        });
+
+        try {
+          const response = await RepoLensApiService.ingestRepository(
+            securityCheck.normalizedUrl,
+            cleanRef,
+            settings.apiBaseUrl
+          );
+          if (requestId !== ingestionRequestRef.current) return;
+          const indexedRepository = response.repository;
+          const mappedRepository = mapBackendRepository(indexedRepository);
+          const fullCommitSha = indexedRepository.commit_sha || '';
+
+          setBackendRepositories((current) => [
+            indexedRepository,
+            ...current.filter((item) => item.repo_id !== indexedRepository.repo_id),
+          ]);
+          setActiveRepo({
+            ...mappedRepository,
+            url: indexedRepository.url || securityCheck.normalizedUrl,
+            selectedRef: {
+              type: 'commit',
+              label: fullCommitSha.slice(0, 7) || 'indexed',
+              value: fullCommitSha || 'indexed',
+            },
+            commitSha: fullCommitSha.slice(0, 7) || 'unknown',
+            fullCommitSha,
+            lastIndexed: 'Indexed just now',
+            status: 'Indexed',
+          });
+          setPipelineStages(
+            OVERVIEW_PROGRESS_STAGES.map((stage) => ({
+              ...stage,
+              previewProgress: 100,
+              status: 'preview',
+            }))
+          );
+          setAnalysisSummaryNote(response.message);
+          setJobState({
+            job_id: response.job_id || jobId,
+            status: 'ready',
+            current_stage: 'Repository indexed and ready',
+            progress_pct: 100,
+            commit_sha: fullCommitSha,
+            started_at: 'Just now',
+            error: null,
+          });
+          setIsTargetModalOpen(false);
+          showToast(response.message);
+        } catch (error) {
+          if (requestId !== ingestionRequestRef.current) return;
+          const status = error instanceof BackendRequestError ? error.status : undefined;
+          const code: PipelineErrorCode = status === 413 ? 'repo_too_large' : 'job_failed';
+          const message = error instanceof Error ? error.message : 'Repository ingestion failed.';
+          setJobState({
+            job_id: jobId,
+            status: 'failed',
+            current_stage: 'Repository ingestion failed',
+            progress_pct: 0,
+            commit_sha: 'Not available',
+            started_at: 'Just now',
+            error: {
+              code,
+              title: code === 'repo_too_large' ? 'Repository exceeds indexing limits' : 'Repository ingestion failed',
+              message,
+              details: status ? `HTTP ${status}` : undefined,
+              job_id: jobId,
+            },
+          });
+        } finally {
+          if (requestId === ingestionRequestRef.current) setIsAnalyzing(false);
+        }
         return;
       }
 
       clearJobTimers();
+      ingestionRequestRef.current += 1;
       const cleanRef = refValue.trim() || 'main';
       const jobId = `job_${Math.random().toString(16).slice(2, 10)}`;
 
@@ -435,21 +548,11 @@ export default function App() {
       }, 360);
       jobTimersRef.current.push(t1, t2);
 
-      const [backendResp] = await Promise.all([
-        RepoLensApiService.repositoryAnalysisUnavailable(),
-        new Promise((resolve) => window.setTimeout(resolve, 620)),
-      ]);
+      await new Promise((resolve) => window.setTimeout(resolve, 620));
 
       clearJobTimers();
 
-      const inferredErrorCode: PipelineErrorCode | undefined =
-        options?.simulateError ||
-        backendResp.errorCode ||
-        ((normalizedUrl.toLowerCase().includes('private') ||
-          normalizedUrl.toLowerCase().includes('monolith-worker')) &&
-        !options?.accessToken
-          ? 'private_repo'
-          : undefined);
+      const inferredErrorCode = options.simulateError;
 
       if (inferredErrorCode) {
         const errorCatalog: Record<PipelineErrorCode, PipelineErrorState> = {
@@ -496,53 +599,8 @@ export default function App() {
         setIsAnalyzing(false);
         return;
       }
-
-      if (backendResp.ok && backendResp.data) {
-        const resolvedFullSha = backendResp.data.repository.fullCommitSha || targetFullSha;
-        setActiveRepo({
-          ...backendResp.data.repository,
-          fullCommitSha: resolvedFullSha,
-        });
-        setPipelineStages(backendResp.data.stages);
-        setAnalysisSummaryNote(
-          `FastAPI job ${backendResp.data.job_id} indexed ${backendResp.data.repository.owner}/${backendResp.data.repository.name}@${cleanRef}.`
-        );
-        setJobState({
-          job_id: backendResp.data.job_id || jobId,
-          status: 'ready',
-          current_stage: 'Graph-Assisted RAG Ready',
-          progress_pct: 100,
-          commit_sha: resolvedFullSha,
-          started_at: 'Just now',
-          error: null,
-        });
-      } else {
-        setActiveRepo({
-          ...fallback.repository,
-          fullCommitSha: targetFullSha,
-        });
-        setPipelineStages(
-          OVERVIEW_PROGRESS_STAGES.map((stage) =>
-            fallback.repository.status === 'Preview Ready' && stage.status === 'warning'
-              ? { ...stage, previewProgress: 100, status: 'preview' }
-              : stage
-          )
-        );
-        setAnalysisSummaryNote(fallback.summaryNote);
-        setJobState({
-          job_id: jobId,
-          status: 'ready',
-          current_stage: 'Graph-Assisted RAG Ready',
-          progress_pct: 100,
-          commit_sha: targetFullSha,
-          started_at: 'Just now',
-          error: null,
-        });
-      }
-
-      setIsAnalyzing(false);
     },
-    [clearJobTimers, showToast]
+    [clearJobTimers, settings.apiBaseUrl, showToast]
   );
 
   const handleRefDropdownChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -584,6 +642,8 @@ export default function App() {
 
   const handleSelectHistoryEntry = useCallback(
     (entry: HistoryEntry) => {
+      ingestionRequestRef.current += 1;
+      setIsAnalyzing(false);
       const [owner, name] = entry.repoName.includes('/')
         ? entry.repoName.split('/')
         : ['github', entry.repoName];
@@ -1017,7 +1077,7 @@ export default function App() {
           {/* MAIN WORKSPACE CONTENT (Full-width centered on inner views) */}
           <div className="w-full flex-1 min-w-0 flex flex-col gap-5 sm:gap-6 transition-all duration-200 ease-out">
             {/* GLOBAL PIPELINE ERROR BANNER */}
-            {jobState.status === 'failed' && jobState.error && (
+            {!isTargetModalOpen && jobState.status === 'failed' && jobState.error && (
               <PipelineErrorBanner
                 error={jobState.error}
                 onRetry={(token) =>
@@ -1170,6 +1230,9 @@ export default function App() {
         backendRepositories={backendRepositories}
         repositoryListError={repositoryListError}
         onSelectBackendRepository={handleSelectBackendRepository}
+        onDismissJobError={() =>
+          setJobState((current) => ({ ...current, status: 'ready', error: null }))
+        }
         onClose={() => setIsTargetModalOpen(false)}
         onOpenUploadZip={() => setIsUploadModalOpen(true)}
         onRunAnalysis={handleRunAnalysis}

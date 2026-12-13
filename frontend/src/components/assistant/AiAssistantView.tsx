@@ -49,10 +49,14 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   const [activeViewerCitation, setActiveViewerCitation] = useState<StructuredCitation | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const conversationIdRef = useRef<string | undefined>(undefined);
+  const requestGenerationRef = useRef(0);
 
   useEffect(() => {
+    requestGenerationRef.current += 1;
     conversationIdRef.current = undefined;
     setMessages([]);
+    setInputValue('');
+    setIsLoading(false);
     setExpandedContextMap({});
     setActiveViewerCitation(null);
   }, [activeRepo.id]);
@@ -91,10 +95,12 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     setMessages((prev) => [...prev, userMsg]);
     setInputValue('');
     setIsLoading(true);
+    const requestGeneration = ++requestGenerationRef.current;
+    const requestedRepoId = activeRepo.id;
 
     const backendResp = await RepoLensApiService.queryCodeAssistant(
       {
-        repo_id: activeRepo.id,
+        repo_id: requestedRepoId,
         query: trimmed,
         conversation_id: conversationIdRef.current,
         history: messages.slice(-10).map(({ role, content }) => ({ role, content })),
@@ -104,6 +110,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       },
       apiBaseUrl
     );
+    if (requestGeneration !== requestGenerationRef.current) return;
 
     const responseData = backendResp.data;
     if (!backendResp.ok || !responseData) {
